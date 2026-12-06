@@ -43,3 +43,5 @@ next-env.d.ts
 # app data
 /settings.json
 /podcasts/
+
+env.txt
