@@ -1,20 +1,24 @@
 'use client';
 
 import React from 'react';
-import { createDetectionStrategy, type DetectionSettings } from '@/audio/detection';
+import dynamic from 'next/dynamic';
+import { createDetectionStrategy } from '@/audio/detection';
 import { type TestSignal, getTestSignalLevels } from '@/audio/test-audio-engine';
+import { DEFAULT_SETTINGS, type AppSettings } from '@/settings/settings';
+import type { Question } from '@/session/types';
+import SessionScreen, { type TestSpeaker } from '@/components/SessionScreen';
 
-// Settings for detection strategy
-const settings: DetectionSettings = {
-  strategy: 'channel',
-  micSensitivity: 1.0,
-  startToleranceSeconds: 2.0,
-  endToleranceSeconds: 2.0,
-  ambientNoiseFloor: 0.01,
-  yellowThresholdSeconds: 55,
-};
+// Browser only: the setup screen reads its saved draft from localStorage on first render
+const SetupScreen = dynamic(() => import('@/components/SetupScreen'), { ssr: false });
 
 type Role = 'host' | 'guest';
+// 'host' and 'guest' play 5 seconds. The '-hold' modes last until another test is chosen (session screen test row).
+type TestMode = 'none' | 'host' | 'guest' | 'host-hold' | 'guest-hold' | 'silence-hold';
+const SESSION_TEST_MODES: Record<TestSpeaker, Exclude<TestMode, 'none'>> = {
+  host: 'host-hold',
+  guest: 'guest-hold',
+  silence: 'silence-hold',
+};
 type Mic = { deviceId: string; label: string };
 type RoleStatus = { state: 'idle' | 'starting' | 'active' | 'error'; error?: string };
 type RoleNodes = {
@@ -40,7 +44,16 @@ export default function Home() {
   const [speakerState, setSpeakerState] = React.useState<'host' | 'guest' | 'silence'>('silence');
   const [hostLevel, setHostLevel] = React.useState<number>(0);
   const [guestLevel, setGuestLevel] = React.useState<number>(0);
-  const [testMode, setTestMode] = React.useState<'none' | 'host' | 'guest'>('none');
+  const [testMode, setTestMode] = React.useState<TestMode>('none');
+
+  // Settings from settings.json (defaults until loaded)
+  const [settings, setSettings] = React.useState<AppSettings>(DEFAULT_SETTINGS);
+
+  // Session: setup screen first, then the session screen
+  const [view, setView] = React.useState<'setup' | 'session'>('setup');
+  const [podcast, setPodcast] = React.useState<{ title: string; questions: Question[] } | null>(null);
+  // When the guest really started speaking (performance.now() ms), as reported by detection
+  const guestStartRef = React.useRef<number | null>(null);
 
   // Microphones
   const [microphones, setMicrophones] = React.useState<Mic[]>([]);
@@ -64,26 +77,41 @@ export default function Home() {
   const setRoleStatus = (role: Role, s: RoleStatus) =>
     setStatus((prev) => ({ ...prev, [role]: s }));
 
+  // Load settings.json through the server route
+  React.useEffect(() => {
+    fetch('/api/settings')
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      })
+      .then((data: AppSettings) => setSettings(data))
+      .catch((err) => console.error('Could not load settings, using defaults.', err));
+  }, []);
+
   // Test signals
-  const testSignals = React.useRef<Map<'host' | 'guest', TestSignal[]>>(new Map());
+  const testSignals = React.useRef<Map<TestMode, TestSignal[]>>(new Map());
   React.useEffect(() => {
     testSignals.current.set('host', [{ hostLevel: 0.8, guestLevel: 0.0, duration: 5, startTime: 0 }]);
     testSignals.current.set('guest', [{ hostLevel: 0.0, guestLevel: 0.7, duration: 5, startTime: 0 }]);
+    testSignals.current.set('host-hold', [{ hostLevel: 0.8, guestLevel: 0.0, duration: Infinity, startTime: 0 }]);
+    testSignals.current.set('guest-hold', [{ hostLevel: 0.0, guestLevel: 0.7, duration: Infinity, startTime: 0 }]);
+    testSignals.current.set('silence-hold', []);
   }, []);
 
-  // Detection strategy
-  const detectionStrategy = React.useMemo(() => createDetectionStrategy(settings), []);
+  // Detection strategy (rebuilt when the settings load)
+  const detectionStrategy = React.useMemo(() => createDetectionStrategy(settings), [settings]);
   const detectSpeaker = React.useCallback(
     (h: number, g: number) => {
       const result = detectionStrategy.detect(
         [h, g] as [number, number],
         { start: settings.startToleranceSeconds, end: settings.endToleranceSeconds },
-        0
+        performance.now() / 1000 // current time in seconds, so the tolerances can measure how long a state lasts
       );
+      if (result.state === 'guest') guestStartRef.current = result.stateStartTime * 1000;
       setSpeakerState(result.state);
       return result;
     },
-    [detectionStrategy]
+    [detectionStrategy, settings]
   );
   const detectRef = React.useRef(detectSpeaker);
   React.useEffect(() => {
@@ -206,6 +234,7 @@ export default function Home() {
     ctxRef.current = null;
     workletReady.current = false;
     if (ctx && ctx.state !== 'closed') await ctx.close();
+    detectionStrategy.reset(); // no input any more: start again from silence
     setSpeakerState('silence');
   };
 
@@ -300,7 +329,7 @@ export default function Home() {
       const elapsed = (Date.now() - startTime) / 1000;
       let hostL = 0;
       let guestL = 0;
-      if (testMode === 'host' || testMode === 'guest') {
+      if (testMode !== 'none') {
         const levels = getTestSignalLevels(elapsed, testSignals.current.get(testMode) || []);
         hostL = levels[0];
         guestL = levels[1];
@@ -317,9 +346,9 @@ export default function Home() {
     };
   }, [testMode, detectSpeaker]);
 
-  const startTest = (mode: 'host' | 'guest') => {
+  const startTest = (mode: Exclude<TestMode, 'none'>) => {
+    // No forced state: detection decides from the new signal, with the same waits as real audio
     setTestMode(mode);
-    setSpeakerState('silence');
     setHostLevel(0);
     setGuestLevel(0);
   };
@@ -328,6 +357,7 @@ export default function Home() {
     setTestMode('none');
     setHostLevel(0);
     setGuestLevel(0);
+    detectionStrategy.reset(); // no input any more: start again from silence
     setSpeakerState('silence');
   };
 
@@ -378,12 +408,36 @@ export default function Home() {
     );
   };
 
+  // ---------- Session ----------
+  const startSession = (title: string, questions: Question[]) => {
+    setPodcast({ title, questions });
+    setView('session');
+  };
+
+  if (view === 'session' && podcast) {
+    const activeTest =
+      (Object.keys(SESSION_TEST_MODES) as TestSpeaker[]).find((s) => SESSION_TEST_MODES[s] === testMode) ?? null;
+    return (
+      <SessionScreen
+        title={podcast.title}
+        questions={podcast.questions}
+        settings={settings}
+        guestSpeaking={speakerState === 'guest'}
+        guestStartRef={guestStartRef}
+        test={tracking ? undefined : { active: activeTest, onSelect: (s) => startTest(SESSION_TEST_MODES[s]) }}
+      />
+    );
+  }
+
   return (
     <main className="flex flex-1 flex-col items-center justify-center gap-4 p-8 text-center">
       <h1 className="text-4xl font-semibold tracking-tight dark:text-zinc-100">Voice Tracking System</h1>
       <p className="text-lg text-zinc-600 dark:text-zinc-400">
         Speaker detection active - separate microphone per speaker
       </p>
+
+      <SetupScreen onStart={startSession} />
+      <hr className="my-4 w-full max-w-3xl border-zinc-200 dark:border-zinc-700" />
 
       {/* Microphone list controls */}
       <div className="flex items-center gap-2 mb-2">
