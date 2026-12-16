@@ -8,7 +8,7 @@ Read [README.md] first. It describes the project, its v1 scope, the speaker dete
 - **Stay inside the v1 scope.** Do not add accounts, a database, transcription, Zod or automated tests. Do not add features beyond what is described in the README.
 - **Ask before adding a dependency.** Prefer the browser's built in APIs and small libraries.
 - **Keep the strategies interchangeable.** Both detection strategies sit behind the same interface and share the same tolerances. Do not special case one of them in the stopwatch or the UI.
-- **Do not hardcode configurable values.** Tolerances, the yellow threshold, sensitivity and the other settings live in settings.json.
+- **Do not hardcode configurable values.** Tolerances, the color thresholds, sensitivity and the other settings live in settings.json.
 - **Never turn browser audio processing on.** Echo cancellation, noise suppression and auto-gain stay off.
 - **Audio only.** Never record video.
 - **Do not assume anything about the real microphone hardware.** Use test mode until it is validated.

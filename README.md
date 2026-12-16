@@ -56,7 +56,7 @@ pm2 delete voice-tracking-system
 
 1. The host creates a podcast: a title, a list of questions, and a target guest time per question. The list is fixed once the session starts.
 2. The app detects who is speaking and drives the stopwatch.
-3. The host moves to the next question with a button or keyboard shortcut. Auto-advance is an optional setting.
+3. The host moves to the next question with a button or keyboard shortcut, and can go back to the previous question or pause the stopwatch. Auto-advance is an optional setting.
 4. The audio and the results are saved in the podcast's folder.
 
 ### Stopwatch
@@ -66,19 +66,34 @@ pm2 delete voice-tracking-system
 - Accumulates if the guest returns to the same question.
 - Resets on the next question.
 - Keeps counting up, in red, after the target time is passed.
+- Can be paused and resumed by the host.
+- Can be reset to 0 for the current question by the host. Other questions keep their time.
+- Going back to a previous question continues from that question's saved time.
 
 ### Colors
 
-- Green by default.
-- Yellow when the remaining time drops under a configurable number of seconds.
-- Red when over the target.
+Each question has a suggested answer duration in whole minutes. The stopwatch box is:
+
+- Green while there is time left.
+- Yellow when 30 seconds or less remain. The number of seconds is a setting (`yellowRemainingSeconds`), editable from the gear icon in the top right corner.
+- Red once the duration is passed. The overtime is shown as well.
+
+### Session screen
+
+- Starting the session also starts listening on the chosen microphones.
+- The question number and text are shown in a large box above the stopwatch. The target time is shown next to the stopwatch.
+- A host box and a guest box sit between them (and, larger, on the setup page). A box fills with color while that mic hears a voice, and gets a thick border once the speech is confirmed after the start delay.
+- Keyboard shortcuts: Space for the next question, Z for the previous question, P to pause or resume the stopwatch, R to reset the current question's time. Hovering over a button shows its shortcut.
+- After the last question, a closing screen slides in: "Sorularımız bu kadardı, cevaplarınız için teşekkürler". The host can still go back from it.
 
 ### Tolerances
 
 Two separate, configurable tolerances, roughly 2 to 3 seconds by default:
 
 - **Start delay:** speech must continue for N seconds before the guest counts as speaking. The timer is then backdated to the real start of the speech.
-- **Stop delay:** silence must last N seconds before the guest counts as stopped.
+- **Stop delay:** silence must last N seconds before the guest counts as stopped. Those seconds are counted as guest time, and so are the first seconds of the host taking over.
+
+A sound that is not confirmed yet is forgotten after a short gap (`maxSpeechGapSeconds`), so separate coughs or "hı hı"s do not add up to speech.
 
 When both people speak at once (overlap), the current state is kept.
 
@@ -86,7 +101,7 @@ When both people speak at once (overlap), the current state is kept.
 
 Detection has two interchangeable strategies behind one interface. The tolerances apply to both.
 
-1. **Channel strategy (primary).** Compares the level of each channel using an AudioWorklet. Used when the microphones arrive as separate channels.
+1. **Channel strategy (primary).** Compares the level of each channel using an AudioWorklet. Used when the microphones arrive as separate channels, either as two devices or as one device with two channels (swappable). When both channels are above the noise floor and one is `bleedRatio` times louder, the quieter one is treated as mic bleed.
 2. **Voice strategy (fallback, built in v1).** Uses pitch and simple spectral features on a single mixed channel. The host records a short enrollment sample. Speech that does not match the host is treated as the guest.
 
 A guided setup check detects the audio setup and picks the strategy:
@@ -125,14 +140,14 @@ Installed:
 - Next.js (App Router, React)
 - Tailwind CSS
 - ESLint
+- Web Audio API with AudioWorklet (levels)
+- Zustand for state
 - pnpm and pm2 for building and local hosting
 
 Planned, not installed yet:
 
-- Web Audio API with AudioWorklet (levels)
 - pitchy and Meyda, or similar small libraries (voice strategy). Not yet verified.
 - MediaRecorder with webm
-- Zustand for state
 
 
 ## Project layout
@@ -144,14 +159,17 @@ Planned, not installed yet:
 
 ## Data and storage
 
-- **settings.json:** all settings. Includes the tolerances, the yellow threshold in seconds, mic sensitivity, room-noise measurement, strategy choice and auto-advance. More settings will be added later, so the structure must make adding one easy.
+- **settings.json:** all settings. Includes the tolerances, `yellowRemainingSeconds`, `bleedRatio`, `maxSpeechGapSeconds`, mic sensitivity, the room-noise floor and how it is measured (`noiseMeasureSeconds`, `noiseFloorMultiplier`) and the strategy choice. Auto-advance is planned. More settings will be added later, so the structure must make adding one easy. Missing keys fall back to the defaults in `src/settings/settings.ts`, and the file is created from those defaults on first run.
+- **Setup draft:** the setup screen keeps the title and questions in the browser's localStorage, so a reload does not lose them. "Temizle" clears it. This is only a convenience in that browser; the podcast folder is the real record.
 - **podcasts/<sanitized title>/:** one folder per podcast, containing one JSON file and the audio file.
   - The JSON file holds the setup (title, questions, target times) and the actual guest time per question.
   - Titles are sanitized for file names. Duplicate titles are separated so one podcast never overwrites another.
 
 ## Test mode
 
-A recorded audio file or the laptop microphone can stand in for the real microphones. This way development is never blocked by hardware.
+A recorded two-channel audio file (left is the host, right is the guest) can stand in for the real microphones. It goes through the same processing as a live two-channel device. The session screen also has buttons that simulate the host, the guest or silence. Only one input runs at a time.
+
+Using the laptop microphone alone as a test input is not supported yet.
 
 ## Known risks
 

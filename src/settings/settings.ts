@@ -1,0 +1,28 @@
+/**
+ * App settings, stored in settings.json in the project root.
+ * settings.json is git-ignored, so these defaults are used for any key the file does not have.
+ * To add a setting: add it to AppSettings and DEFAULT_SETTINGS. Existing settings.json files keep working.
+ */
+import type { DetectionSettings } from '@/audio/detection';
+
+export interface AppSettings extends DetectionSettings {
+  /** The timer turns yellow when this many seconds or fewer remain before the target, and red after it. */
+  yellowRemainingSeconds: number;
+  /** How long the room-noise measurement listens, in seconds */
+  noiseMeasureSeconds: number;
+  /** The noise floor is set to the measured room noise times this */
+  noiseFloorMultiplier: number;
+}
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  strategy: 'channel',
+  micSensitivity: 1.0,
+  startToleranceSeconds: 2.0,
+  endToleranceSeconds: 2.0,
+  ambientNoiseFloor: 0.01,
+  bleedRatio: 3,
+  maxSpeechGapSeconds: 0.5,
+  yellowRemainingSeconds: 30,
+  noiseMeasureSeconds: 3,
+  noiseFloorMultiplier: 3,
+};
