@@ -90,6 +90,9 @@ export default function Home() {
   // ---------- Session ----------
   const startSession = (title: string, questions: Question[]) => {
     useSessionStore.getState().startSession();
+    // The session needs the chosen mics, so start listening if that was not done by hand.
+    // A test file that is still playing is left alone.
+    if (!tracking && !input.file.playing && canStart) input.startTracking();
     setPodcast({ title, questions });
     setView('session');
   };
