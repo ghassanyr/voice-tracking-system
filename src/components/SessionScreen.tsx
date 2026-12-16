@@ -1,9 +1,10 @@
 'use client';
 
 import React from 'react';
-import type { AppSettings } from '@/settings/settings';
+import FileTestControls, { type FileTestProps } from '@/components/FileTestControls';
 import type { Question } from '@/session/types';
 import { QuestionStopwatch } from '@/session/question-stopwatch';
+import { useSessionStore } from '@/session/store';
 import { formatTime, timerColor, type TimerColor } from '@/session/timer';
 
 export type TestSpeaker = 'host' | 'guest' | 'silence';
@@ -11,13 +12,8 @@ export type TestSpeaker = 'host' | 'guest' | 'silence';
 interface SessionScreenProps {
   title: string;
   questions: Question[];
-  settings: AppSettings;
-  /** True while detection says the guest is speaking */
-  guestSpeaking: boolean;
-  /** When the guest really started speaking (performance.now() ms), as reported by detection */
-  guestStartRef: React.RefObject<number | null>;
   /** Test mode controls. Only passed when the real microphones are not running. */
-  test?: { active: TestSpeaker | null; onSelect: (speaker: TestSpeaker) => void };
+  test?: { active: TestSpeaker | null; onSelect: (speaker: TestSpeaker) => void; file: FileTestProps };
 }
 
 const TIMER_BOX_CLS: Record<TimerColor, string> = {
@@ -33,17 +29,15 @@ const TEST_BUTTONS: { speaker: TestSpeaker; label: string }[] = [
 ];
 
 /** The shared screen the host and guest watch during the session. */
-export default function SessionScreen({
-  title,
-  questions,
-  settings,
-  guestSpeaking,
-  guestStartRef,
-  test,
-}: SessionScreenProps) {
+export default function SessionScreen({ title, questions, test }: SessionScreenProps) {
   // 0 .. questions.length - 1 is a question, questions.length is the closing screen
-  const [position, setPosition] = React.useState(0);
-  const [paused, setPaused] = React.useState(false);
+  const position = useSessionStore((s) => s.position);
+  const paused = useSessionStore((s) => s.paused);
+  const guestSpeaking = useSessionStore((s) => s.speaker === 'guest');
+  const guestStartMs = useSessionStore((s) => s.guestStartMs);
+  const yellowRemainingSeconds = useSessionStore((s) => s.settings.yellowRemainingSeconds);
+  const goPrevious = useSessionStore((s) => s.goPrevious);
+  const togglePause = useSessionStore((s) => s.togglePause);
   const [stopwatch] = React.useState(() => new QuestionStopwatch());
   const [elapsedMs, setElapsedMs] = React.useState(0);
 
@@ -51,12 +45,12 @@ export default function SessionScreen({
   const questionIndex = Math.min(position, questions.length - 1);
   const question = questions[questionIndex];
   const isLast = questionIndex === questions.length - 1;
-  const running = !finished && !paused && guestSpeaking;
+  const blocked = finished || paused;
 
-  // Tell the stopwatch whenever the question or the running state changes
+  // Tell the stopwatch whenever the question, the speaker or the pause changes
   React.useEffect(() => {
-    stopwatch.update(questionIndex, running, guestStartRef.current, performance.now());
-  }, [stopwatch, questionIndex, running, guestStartRef]);
+    stopwatch.update(questionIndex, guestSpeaking, blocked, guestStartMs, performance.now());
+  }, [stopwatch, questionIndex, guestSpeaking, blocked, guestStartMs]);
 
   // Refresh the shown time, rounded to 0.1 s so the screen does not redraw every frame
   React.useEffect(() => {
@@ -70,17 +64,16 @@ export default function SessionScreen({
   }, [stopwatch]);
 
   const goNext = React.useCallback(
-    () => setPosition((p) => Math.min(p + 1, questions.length)),
+    () => useSessionStore.getState().goNext(questions.length),
     [questions.length]
   );
-  const goPrevious = React.useCallback(() => setPosition((p) => Math.max(p - 1, 0)), []);
-  const togglePause = React.useCallback(() => setPaused((p) => !p), []);
   const resetQuestion = React.useCallback(() => stopwatch.resetCurrent(performance.now()), [stopwatch]);
 
   // Keyboard shortcuts: Space next, Z previous, P pause, R reset the current question's time
   React.useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (document.querySelector('dialog[open]')) return; // typing in the settings
       const key = e.key.toLowerCase();
       if (e.key === ' ') {
         e.preventDefault(); // no page scroll and no click on a focused button
@@ -101,7 +94,7 @@ export default function SessionScreen({
   }, [goNext, goPrevious, togglePause, resetQuestion, finished]);
 
   const durationMs = question.suggestedAnswerDuration * 60_000;
-  const color = timerColor(elapsedMs, durationMs, settings.greenFraction, settings.redLastSeconds);
+  const color = timerColor(elapsedMs, durationMs, yellowRemainingSeconds);
   const overtimeMs = elapsedMs - durationMs;
 
   return (
@@ -197,6 +190,11 @@ export default function SessionScreen({
                 {label}
               </button>
             ))}
+          </div>
+        )}
+        {test && (
+          <div className="text-zinc-500">
+            <FileTestControls {...test.file} />
           </div>
         )}
       </footer>

@@ -10,19 +10,10 @@ export function formatTime(ms: number): string {
 
 /**
  * Color of the timer box.
- * Green for the first `greenFraction` of the duration, red for the last `redLastSeconds`,
- * yellow in between. Stays red after the duration is passed.
- * If the question is too short for yellow, red starts where green ends.
+ * Red once the duration is passed, yellow when `yellowRemainingSeconds` or less remain, else green.
  */
-export function timerColor(
-  elapsedMs: number,
-  durationMs: number,
-  greenFraction: number,
-  redLastSeconds: number
-): TimerColor {
-  const greenEnd = durationMs * greenFraction;
-  const redStart = Math.max(durationMs - redLastSeconds * 1000, greenEnd);
-  if (elapsedMs < greenEnd) return 'green';
-  if (elapsedMs < redStart) return 'yellow';
-  return 'red';
+export function timerColor(elapsedMs: number, durationMs: number, yellowRemainingSeconds: number): TimerColor {
+  if (elapsedMs > durationMs) return 'red';
+  if (durationMs - elapsedMs <= yellowRemainingSeconds * 1000) return 'yellow';
+  return 'green';
 }

@@ -74,11 +74,9 @@ pm2 delete voice-tracking-system
 
 Each question has a suggested answer duration in whole minutes. The stopwatch box is:
 
-- Green for the first half of the duration.
-- Yellow after that, until the last minute.
-- Red for the last minute, and after the duration is passed. The overtime is shown as well.
-
-A question of 2 minutes or less has no room for yellow, so it goes straight from green to red. The half and the last minute are settings (`greenFraction`, `redLastSeconds`).
+- Green while there is time left.
+- Yellow when 30 seconds or less remain. The number of seconds is a setting (`yellowRemainingSeconds`), editable from the gear icon in the top right corner.
+- Red once the duration is passed. The overtime is shown as well.
 
 ### Session screen
 
@@ -91,7 +89,9 @@ A question of 2 minutes or less has no room for yellow, so it goes straight from
 Two separate, configurable tolerances, roughly 2 to 3 seconds by default:
 
 - **Start delay:** speech must continue for N seconds before the guest counts as speaking. The timer is then backdated to the real start of the speech.
-- **Stop delay:** silence must last N seconds before the guest counts as stopped.
+- **Stop delay:** silence must last N seconds before the guest counts as stopped. Those seconds are counted as guest time, and so are the first seconds of the host taking over.
+
+A sound that is not confirmed yet is forgotten after a short gap (`maxSpeechGapSeconds`), so separate coughs or "hı hı"s do not add up to speech.
 
 When both people speak at once (overlap), the current state is kept.
 
@@ -99,7 +99,7 @@ When both people speak at once (overlap), the current state is kept.
 
 Detection has two interchangeable strategies behind one interface. The tolerances apply to both.
 
-1. **Channel strategy (primary).** Compares the level of each channel using an AudioWorklet. Used when the microphones arrive as separate channels.
+1. **Channel strategy (primary).** Compares the level of each channel using an AudioWorklet. Used when the microphones arrive as separate channels, either as two devices or as one device with two channels (swappable). When both channels are above the noise floor and one is `bleedRatio` times louder, the quieter one is treated as mic bleed.
 2. **Voice strategy (fallback, built in v1).** Uses pitch and simple spectral features on a single mixed channel. The host records a short enrollment sample. Speech that does not match the host is treated as the guest.
 
 A guided setup check detects the audio setup and picks the strategy:
@@ -138,14 +138,14 @@ Installed:
 - Next.js (App Router, React)
 - Tailwind CSS
 - ESLint
+- Web Audio API with AudioWorklet (levels)
+- Zustand for state
 - pnpm and pm2 for building and local hosting
 
 Planned, not installed yet:
 
-- Web Audio API with AudioWorklet (levels)
 - pitchy and Meyda, or similar small libraries (voice strategy). Not yet verified.
 - MediaRecorder with webm
-- Zustand for state
 
 
 ## Project layout
@@ -157,7 +157,7 @@ Planned, not installed yet:
 
 ## Data and storage
 
-- **settings.json:** all settings. Includes the tolerances, the color split (`greenFraction`, `redLastSeconds`), mic sensitivity, room-noise measurement, strategy choice and auto-advance. More settings will be added later, so the structure must make adding one easy. Missing keys fall back to the defaults in `src/settings/settings.ts`, and the file is created from those defaults on first run.
+- **settings.json:** all settings. Includes the tolerances, `yellowRemainingSeconds`, `bleedRatio`, `maxSpeechGapSeconds`, mic sensitivity, the room-noise floor and how it is measured (`noiseMeasureSeconds`, `noiseFloorMultiplier`) and the strategy choice. Auto-advance is planned. More settings will be added later, so the structure must make adding one easy. Missing keys fall back to the defaults in `src/settings/settings.ts`, and the file is created from those defaults on first run.
 - **Setup draft:** the setup screen keeps the title and questions in the browser's localStorage, so a reload does not lose them. "Temizle" clears it. This is only a convenience in that browser; the podcast folder is the real record.
 - **podcasts/<sanitized title>/:** one folder per podcast, containing one JSON file and the audio file.
   - The JSON file holds the setup (title, questions, target times) and the actual guest time per question.
@@ -165,7 +165,9 @@ Planned, not installed yet:
 
 ## Test mode
 
-A recorded audio file or the laptop microphone can stand in for the real microphones. This way development is never blocked by hardware.
+A recorded two-channel audio file (left is the host, right is the guest) can stand in for the real microphones. It goes through the same processing as a live two-channel device. The session screen also has buttons that simulate the host, the guest or silence. Only one input runs at a time.
+
+Using the laptop microphone alone as a test input is not supported yet.
 
 ## Known risks
 

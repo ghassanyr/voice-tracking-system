@@ -14,7 +14,7 @@ class ChannelLevelProcessor extends AudioWorkletProcessor {
     this.channelLevels = [];
   }
 
-  process(inputs, outputs, parameters) {
+  process(inputs) {
     // inputs[0] is the audio input buffer
     const input = inputs[0];
     if (!input || input.length === 0) {

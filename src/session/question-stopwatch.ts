@@ -1,6 +1,7 @@
 /**
  * Stopwatch that keeps one time per question.
- * - Counts only while it is told to run (guest speaking, not paused, session screen showing).
+ * - Counts only while the guest is speaking and it is not blocked (paused or closing screen).
+ *   Speech during a blocked time is never counted, also not by backdating.
  * - Switching questions saves the current question's time. A question you come back to
  *   continues from its saved time. A question not visited yet starts at 0.
  * All times are performance.now() milliseconds.
@@ -9,15 +10,18 @@ export class QuestionStopwatch {
   private savedMs = new Map<number, number>();
   private index = 0;
   private runningSince: number | null = null;
-  /** Earliest moment a new run may start from: session start, last stop, pause or question switch. */
+  /** Earliest moment a new run may start from: session start, last stop, unblock or question switch. */
   private floor: number | null = null;
+  private blocked = false;
 
   /**
    * Bring the stopwatch in line with the screen.
+   * @param speaking Detection says the guest is speaking
+   * @param blocked Paused, or the closing screen is showing
    * @param startHint When the guest really started speaking, as reported by detection.
-   *                  Used to backdate the start. Ignored if it is older than the last stop.
+   *                  Used to backdate the start, but never further back than `floor`.
    */
-  update(index: number, running: boolean, startHint: number | null, now: number): void {
+  update(index: number, speaking: boolean, blocked: boolean, startHint: number | null, now: number): void {
     if (this.floor === null) this.floor = now;
 
     if (index !== this.index) {
@@ -26,11 +30,14 @@ export class QuestionStopwatch {
       this.floor = now;
     }
 
-    if (!running) {
+    if (this.blocked && !blocked) this.floor = now;
+    this.blocked = blocked;
+
+    if (!speaking || blocked) {
       this.stop(now);
     } else if (this.runningSince === null) {
-      const usable = startHint !== null && startHint >= this.floor && startHint <= now;
-      this.runningSince = usable ? startHint : now;
+      const usable = startHint !== null && startHint <= now;
+      this.runningSince = usable ? Math.max(startHint, this.floor) : now;
     }
   }
 

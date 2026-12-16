@@ -59,10 +59,10 @@ export async function listMicrophones(): Promise<MicrophoneDevice[]> {
   try {
     const devices = await navigator.mediaDevices.enumerateDevices();
     return devices
-      .filter((d: any) => d.kind === 'audioinput')
-      .map((d: any) => ({
+      .filter((d) => d.kind === 'audioinput')
+      .map((d) => ({
         deviceId: d.deviceId,
-        kind: d.kind,
+        kind: 'audioinput' as const,
         label: d.label || 'Unnamed Microphone',
       }));
   } catch (err) {

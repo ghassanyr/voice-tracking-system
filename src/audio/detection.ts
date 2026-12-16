@@ -16,6 +16,10 @@ export interface DetectionSettings {
   startToleranceSeconds: number;
   endToleranceSeconds: number;
   ambientNoiseFloor: number;
+  /** A channel this many times louder than the other is the only speaker: the quieter one is mic bleed */
+  bleedRatio: number;
+  /** Seconds. An unconfirmed sound that stops for longer than this is forgotten */
+  maxSpeechGapSeconds: number;
 }
 
 /**
@@ -33,6 +37,7 @@ export type AudibleSpeaker = 'host' | 'guest' | 'both' | 'none';
 export interface Tolerances {
   start: number; // seconds - a new speaker must keep talking this long to be confirmed
   end: number;   // seconds - the quiet must last this long before the state becomes silence
+  maxGap: number; // seconds - a not yet confirmed speaker may pause this long without starting over
 }
 
 /**
@@ -72,8 +77,8 @@ export interface SpeakerDetectionStrategy {
 /**
  * Applies the start and stop waits to the "who is audible" signal. Shared by all strategies.
  * - Start wait: a new speaker is only a candidate until they have kept talking for `start` seconds.
- *   Pauses shorter than the stop wait do not break the run. Once confirmed, the state is
- *   backdated to their first sound.
+ *   Pauses up to `maxGap` do not break the run, longer ones start it over, so separate short
+ *   sounds never add up. Once confirmed, the state is backdated to their first sound.
  * - Stop wait: the quiet must last `end` seconds without any sound before the state becomes silence.
  * - Overlap: while both are audible, the current state is kept.
  * - A short sound from the other person ("hı hı", a cough) is dropped as soon as the
@@ -86,11 +91,17 @@ export class ToleranceFilter {
   /** A speaker who is audible but not confirmed yet */
   private candidate: 'host' | 'guest' | null = null;
   private candidateSince = 0;
+  private candidateHeardAt = 0;
   /** When everyone went quiet. null while someone is audible. */
   private quietSince: number | null = null;
 
   update(audible: AudibleSpeaker, tolerances: Tolerances, now: number): Omit<DetectionResult, 'levels'> {
     if (this.stateSince === null) this.stateSince = now;
+
+    if (this.candidate !== null) {
+      if (now - this.candidateHeardAt > tolerances.maxGap) this.candidate = null;
+      else if (audible === this.candidate || audible === 'both') this.candidateHeardAt = now;
+    }
 
     if (audible === 'none') {
       if (this.quietSince === null) this.quietSince = now;
@@ -118,6 +129,7 @@ export class ToleranceFilter {
     if (this.candidate !== audible) {
       this.candidate = audible;
       this.candidateSince = now;
+      this.candidateHeardAt = now;
     }
     if (now - this.candidateSince >= tolerances.start) {
       this.confirm(audible, this.candidateSince);
@@ -143,23 +155,32 @@ export class ToleranceFilter {
   }
 }
 
+/** The settings the channel strategy is built from. The waits are passed to detect() instead. */
+export type ChannelSettings = Pick<DetectionSettings, 'ambientNoiseFloor' | 'bleedRatio'>;
+
 /**
  * Channel-based detection strategy.
  * Each person has their own channel: a channel above the room noise floor means that person is audible.
+ * Each mic also picks up the other person, so when both are above the floor the levels are compared.
  * The start and stop waits come from the shared ToleranceFilter.
  */
 export class ChannelBasedDetection implements SpeakerDetectionStrategy {
-  private settings: DetectionSettings;
+  private settings: ChannelSettings;
   private filter = new ToleranceFilter();
 
-  constructor(settings: DetectionSettings) {
+  constructor(settings: ChannelSettings) {
     this.settings = settings;
   }
 
   detect(levels: ChannelLevels, tolerances: Tolerances, now: number): DetectionResult {
     const [hostLevel, guestLevel] = levels;
-    const hostActive = hostLevel > this.settings.ambientNoiseFloor;
-    const guestActive = guestLevel > this.settings.ambientNoiseFloor;
+    let hostActive = hostLevel > this.settings.ambientNoiseFloor;
+    let guestActive = guestLevel > this.settings.ambientNoiseFloor;
+
+    if (hostActive && guestActive) {
+      if (hostLevel >= guestLevel * this.settings.bleedRatio) guestActive = false;
+      else if (guestLevel >= hostLevel * this.settings.bleedRatio) hostActive = false;
+    }
 
     const audible: AudibleSpeaker =
       hostActive && guestActive ? 'both' : hostActive ? 'host' : guestActive ? 'guest' : 'none';
@@ -175,8 +196,6 @@ export class ChannelBasedDetection implements SpeakerDetectionStrategy {
 /**
  * Factory function to create a detection strategy from settings.
  */
-export function createDetectionStrategy(
-  settings: DetectionSettings
-): SpeakerDetectionStrategy {
+export function createDetectionStrategy(settings: ChannelSettings): SpeakerDetectionStrategy {
   return new ChannelBasedDetection(settings);
 }
