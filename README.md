@@ -81,6 +81,7 @@ Each question has a suggested answer duration in whole minutes. The stopwatch bo
 ### Session screen
 
 - The question number and text are shown in a large box above the stopwatch. The target time is shown next to the stopwatch.
+- A host box and a guest box sit between them (and, larger, on the setup page). A box fills with color while that mic hears a voice, and gets a thick border once the speech is confirmed after the start delay.
 - Keyboard shortcuts: Space for the next question, Z for the previous question, P to pause or resume the stopwatch, R to reset the current question's time. Hovering over a button shows its shortcut.
 - After the last question, a closing screen slides in: "Sorularımız bu kadardı, cevaplarınız için teşekkürler". The host can still go back from it.
 

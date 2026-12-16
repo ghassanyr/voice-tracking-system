@@ -2,6 +2,8 @@
 
 import React from 'react';
 import FileTestControls, { type FileTestProps } from '@/components/FileTestControls';
+import SpeakerBoxes from '@/components/SpeakerBoxes';
+import type { Role } from '@/audio/use-audio-input';
 import type { Question } from '@/session/types';
 import { QuestionStopwatch } from '@/session/question-stopwatch';
 import { useSessionStore } from '@/session/store';
@@ -12,6 +14,8 @@ export type TestSpeaker = 'host' | 'guest' | 'silence';
 interface SessionScreenProps {
   title: string;
   questions: Question[];
+  /** Whether any input is currently listening for this person */
+  listening: Record<Role, boolean>;
   /** Test mode controls. Only passed when the real microphones are not running. */
   test?: { active: TestSpeaker | null; onSelect: (speaker: TestSpeaker) => void; file: FileTestProps };
 }
@@ -29,7 +33,7 @@ const TEST_BUTTONS: { speaker: TestSpeaker; label: string }[] = [
 ];
 
 /** The shared screen the host and guest watch during the session. */
-export default function SessionScreen({ title, questions, test }: SessionScreenProps) {
+export default function SessionScreen({ title, questions, listening, test }: SessionScreenProps) {
   // 0 .. questions.length - 1 is a question, questions.length is the closing screen
   const position = useSessionStore((s) => s.position);
   const paused = useSessionStore((s) => s.paused);
@@ -105,20 +109,22 @@ export default function SessionScreen({ title, questions, test }: SessionScreenP
           className="absolute inset-y-0 left-0 flex w-[200%] transition-transform duration-700 ease-in-out"
           style={{ transform: finished ? 'translateX(-50%)' : 'translateX(0)' }}
         >
-          <section className="flex w-1/2 flex-col gap-6 p-8" aria-hidden={finished}>
+          <section className="flex w-1/2 flex-col gap-4 px-8 py-5" aria-hidden={finished}>
             <div className="text-xl text-zinc-400">{title}</div>
 
-            <div className="flex flex-[3] flex-col overflow-y-auto rounded-2xl border-2 border-zinc-700 bg-zinc-900 p-8">
+            <div className="flex flex-[3] flex-col overflow-y-auto rounded-2xl border-2 border-zinc-700 bg-zinc-900 px-8 py-4">
               <div className="text-3xl font-semibold text-zinc-400">
                 Soru {questionIndex + 1} / {questions.length}
               </div>
-              <p className="mt-6 text-[clamp(1.75rem,3.5vw,3.5rem)] font-semibold leading-tight">
+              <p className="mt-3 text-[clamp(1.75rem,3.5vw,3.5rem)] font-semibold leading-tight">
                 {question.text}
               </p>
             </div>
 
+            <SpeakerBoxes listening={listening} compact />
+
             <div
-              className={`flex flex-[2] items-center justify-between gap-8 rounded-2xl px-10 py-6 transition-colors duration-500 ${TIMER_BOX_CLS[color]}`}
+              className={`flex flex-[2] items-center justify-between gap-8 rounded-2xl px-10 py-4 transition-colors duration-500 ${TIMER_BOX_CLS[color]}`}
             >
               <div className="font-mono text-[clamp(4rem,13vw,11rem)] font-bold leading-none tabular-nums">
                 {formatTime(elapsedMs)}
@@ -150,7 +156,7 @@ export default function SessionScreen({ title, questions, test }: SessionScreenP
       </div>
 
       {/* Controls stay in place, also on the closing screen */}
-      <footer className="flex flex-col items-center gap-4 border-t border-zinc-800 px-8 py-5">
+      <footer className="flex flex-col items-center gap-2 border-t border-zinc-800 px-8 py-3">
         <div className="flex gap-4">
           <ShortcutButton label="Sıfırla" shortcut="R" ariaShortcut="R" onClick={resetQuestion} disabled={finished} />
           <ShortcutButton label="Önceki" shortcut="Z" ariaShortcut="Z" onClick={goPrevious} disabled={position === 0} />

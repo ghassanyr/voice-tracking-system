@@ -46,6 +46,8 @@ export interface Tolerances {
 export interface DetectionResult {
   state: DetectedState;
   levels: ChannelLevels;
+  /** Who is audible right now, before any tolerance. For showing on screen. */
+  audible: AudibleSpeaker;
   /**
    * When the current state really started, in seconds on the same clock as `now`.
    * For a speaker: their first sound (the start wait is backdated).
@@ -55,6 +57,9 @@ export interface DetectionResult {
   /** True while both people are audible and the current state is kept (overlap) */
   statePreserved: boolean;
 }
+
+/** The part of a result that the shared tolerance filter decides */
+export type FilterResult = Omit<DetectionResult, 'levels' | 'audible'>;
 
 /**
  * Strategy interface for speaker detection
@@ -95,7 +100,7 @@ export class ToleranceFilter {
   /** When everyone went quiet. null while someone is audible. */
   private quietSince: number | null = null;
 
-  update(audible: AudibleSpeaker, tolerances: Tolerances, now: number): Omit<DetectionResult, 'levels'> {
+  update(audible: AudibleSpeaker, tolerances: Tolerances, now: number): FilterResult {
     if (this.stateSince === null) this.stateSince = now;
 
     if (this.candidate !== null) {
@@ -150,7 +155,7 @@ export class ToleranceFilter {
     this.candidate = null;
   }
 
-  private result(statePreserved: boolean): Omit<DetectionResult, 'levels'> {
+  private result(statePreserved: boolean): FilterResult {
     return { state: this.state, stateStartTime: this.stateSince ?? 0, statePreserved };
   }
 }
@@ -185,7 +190,7 @@ export class ChannelBasedDetection implements SpeakerDetectionStrategy {
     const audible: AudibleSpeaker =
       hostActive && guestActive ? 'both' : hostActive ? 'host' : guestActive ? 'guest' : 'none';
 
-    return { ...this.filter.update(audible, tolerances, now), levels };
+    return { ...this.filter.update(audible, tolerances, now), levels, audible };
   }
 
   reset(): void {

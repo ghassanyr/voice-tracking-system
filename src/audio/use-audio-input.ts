@@ -112,7 +112,7 @@ export function useAudioInput() {
       },
       performance.now() / 1000
     );
-    setDetection(result.state, result.stateStartTime * 1000);
+    setDetection(result.state, result.stateStartTime * 1000, result.audible);
   }, []);
 
   /** No input any more: start again from silence */
@@ -121,7 +121,7 @@ export function useAudioInput() {
     levelsRef.current = { host: 0, guest: 0 };
     const { setLevels, setDetection } = useSessionStore.getState();
     setLevels(0, 0);
-    setDetection('silence', 0);
+    setDetection('silence', 0, 'none');
   };
 
   const getContext = async (): Promise<AudioContext> => {
@@ -224,20 +224,21 @@ export function useAudioInput() {
             });
 
       // Device unplugged
-      if (track) track.onended = () => fail('Microphone was disconnected.');
+      if (track) track.onended = () => fail('Mikrofon bağlantısı kesildi.');
 
       micInputs.current[slot] = { stream, input };
       setSlotStatus(slot, { state: 'active' });
       enumerateDevices(); // labels are available now
     } catch (err) {
       if (tokens.current[slot] !== token) return;
-      const { name, message } = err as DOMException;
+      console.error('Could not start the microphone', err);
+      const { name } = err as DOMException;
       fail(
         name === 'NotAllowedError' || name === 'PermissionDeniedError'
-          ? 'Microphone permission denied. Please allow access in the browser prompt.'
+          ? 'Mikrofon izni verilmedi. Tarayıcının sorduğu izni onaylayın.'
           : name === 'NotFoundError' || name === 'OverconstrainedError'
-          ? 'This microphone was not found. Try Refresh.'
-          : message || 'Unknown error starting microphone'
+          ? 'Mikrofon bulunamadı. "Yenile"ye basın.'
+          : 'Mikrofon başlatılamadı.'
       );
     }
   };
@@ -378,16 +379,16 @@ export function useAudioInput() {
       const devices = await navigator.mediaDevices.enumerateDevices();
       const sorted = devices
         .filter((d) => d.kind === 'audioinput')
-        .map((d, i) => ({ deviceId: d.deviceId, label: d.label || `Microphone ${i + 1}` }))
-        .sort((a, b) => a.label.localeCompare(b.label, 'en-US'));
+        .map((d, i) => ({ deviceId: d.deviceId, label: d.label || `Mikrofon ${i + 1}` }))
+        .sort((a, b) => a.label.localeCompare(b.label, 'tr'));
       setMicrophones(sorted);
 
       // If a running mic disappeared, stop only that one
       SLOTS.forEach((slot) => {
         const mic = selectedRef.current[slot];
         if (mic && micInputs.current[slot] && !sorted.some((m) => m.deviceId === mic.deviceId)) {
-          if (slot === 'device') failDevice('Microphone was unplugged.');
-          else stopMic(slot, 'Microphone was unplugged.');
+          if (slot === 'device') failDevice('Mikrofon çıkarıldı.');
+          else stopMic(slot, 'Mikrofon çıkarıldı.');
         }
       });
     } catch (err) {
