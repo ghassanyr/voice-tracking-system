@@ -143,11 +143,11 @@ Installed:
 - Web Audio API with AudioWorklet (levels)
 - Zustand for state
 - pnpm and pm2 for building and local hosting
+- MediaRecorder with webm (session recording)
 
 Planned, not installed yet:
 
 - pitchy and Meyda, or similar small libraries (voice strategy). Not yet verified.
-- MediaRecorder with webm
 
 
 ## Project layout
@@ -159,11 +159,12 @@ Planned, not installed yet:
 
 ## Data and storage
 
-- **settings.json:** all settings. Includes the tolerances, `yellowRemainingSeconds`, `bleedRatio`, `maxSpeechGapSeconds`, mic sensitivity, the room-noise floor and how it is measured (`noiseMeasureSeconds`, `noiseFloorMultiplier`) and the strategy choice. Auto-advance is planned. More settings will be added later, so the structure must make adding one easy. Missing keys fall back to the defaults in `src/settings/settings.ts`, and the file is created from those defaults on first run.
+- **settings.json:** all settings. The settings page (gear icon) is built from `src/settings/setting-fields.ts`, and the server only accepts the values listed there. Includes the tolerances, `yellowRemainingSeconds`, `bleedRatio`, `maxSpeechGapSeconds`, mic sensitivity, the room-noise floor and how it is measured (`noiseMeasureSeconds`, `noiseFloorMultiplier`) and the strategy choice. Auto-advance is planned. More settings will be added later, so the structure must make adding one easy. Missing keys fall back to the defaults in `src/settings/settings.ts`, and the file is created from those defaults on first run.
 - **Setup draft:** the setup screen keeps the title and questions in the browser's localStorage, so a reload does not lose them. "Temizle" clears it. This is only a convenience in that browser; the podcast folder is the real record.
-- **podcasts/<sanitized title>/:** one folder per podcast, containing one JSON file and the audio file.
-  - The JSON file holds the setup (title, questions, target times) and the actual guest time per question.
-  - Titles are sanitized for file names. Duplicate titles are separated so one podcast never overwrites another.
+- **podcasts/<sanitized title>/:** one folder per podcast, created when the session starts, containing one JSON file and the audio file.
+  - `podcast.json` holds the setup (title, questions, target times) and the actual guest time per question (`guestSeconds`). It is saved on every question change and when the closing screen opens, and written through a temporary file so it is never left half written.
+  - `audio.webm` is the recording, audio only, with the host on the left channel and the guest on the right. MediaRecorder hands over a piece every 3 seconds and each piece is appended to the file, so a crash loses only the last seconds. The recording pauses on the closing screen and continues in the same file if the host goes back. The file has no duration in its header, so some players cannot seek in it.
+  - Titles are sanitized for file names (Turkish letters become plain letters, everything else becomes "-"). Duplicate titles get "-2", "-3" and so on, so one podcast never overwrites another.
 
 ## Test mode
 

@@ -50,6 +50,11 @@ const MONO_FILE_ERROR = 'Bu dosya tek kanallı. Tek kanallı karışık ses hen�
 /** Never let the browser process the audio: it distorts the level comparison */
 const NO_PROCESSING = { echoCancellation: false, autoGainControl: false, noiseSuppression: false };
 
+/** Joins an input to the recording: see connectRecording */
+type RecordLink = { disconnect: () => void; setChannels?: (hostChannel: number, guestChannel: number) => void };
+/** Everything the session recording hears: host on the left channel, guest on the right */
+type RecordBus = { ctx: AudioContext; merger: ChannelMergerNode; dest: MediaStreamAudioDestinationNode };
+
 function rootMeanSquare(values: number[]): number {
   if (values.length === 0) return 0;
   return Math.sqrt(values.reduce((sum, v) => sum + v * v, 0) / values.length);
@@ -80,7 +85,7 @@ export function useAudioInput() {
 
   // Refs, so audio callbacks never read stale state
   const ctxRef = React.useRef<AudioContext | null>(null);
-  const micInputs = React.useRef<Record<Slot, { stream: MediaStream; input: LevelInput } | null>>({
+  const micInputs = React.useRef<Record<Slot, { stream: MediaStream; input: LevelInput; record: RecordLink } | null>>({
     host: null,
     guest: null,
     device: null,
@@ -92,7 +97,8 @@ export function useAudioInput() {
   const testModeRef = React.useRef<TestMode>('none');
   const levelsRef = React.useRef<Record<Role, number>>({ host: 0, guest: 0 });
   const fileBufferRef = React.useRef<AudioBuffer | null>(null);
-  const fileRef = React.useRef<{ source: AudioBufferSourceNode; input: ChannelLevelInput } | null>(null);
+  const fileRef = React.useRef<{ source: AudioBufferSourceNode; input: ChannelLevelInput; record: RecordLink } | null>(null);
+  const recordBusRef = React.useRef<RecordBus | null>(null);
   const noiseRef = React.useRef<{ host: number[]; guest: number[]; timer: number } | null>(null);
 
   // ---------- Levels and detection ----------
@@ -130,9 +136,67 @@ export function useAudioInput() {
       ctx = new AudioContext();
       ctxRef.current = ctx;
     }
+    if (recordBusRef.current?.ctx !== ctx) {
+      // Created right away, before any await, so every input of this context can join it
+      const merger = ctx.createChannelMerger(2);
+      const dest = ctx.createMediaStreamDestination();
+      merger.connect(dest);
+      recordBusRef.current = { ctx, merger, dest };
+    }
     if (ctx.state === 'suspended') await ctx.resume();
     await loadLevelWorklets(ctx);
     return ctx;
+  };
+
+  // ---------- Recording ----------
+  /**
+   * Joins an input to the recording bus, so the session recording hears it.
+   * A person's own mic goes to their channel. A two-channel source is split, so host and guest
+   * keep their own channels. Nothing here changes what detection hears.
+   */
+  const connectRecording = (
+    source: AudioNode,
+    layout: Role | { hostChannel: number; guestChannel: number }
+  ): RecordLink => {
+    const bus = recordBusRef.current!;
+    if (typeof layout === 'string') {
+      source.connect(bus.merger, 0, layout === 'host' ? 0 : 1);
+      return {
+        disconnect: () => {
+          try {
+            source.disconnect(bus.merger);
+          } catch {
+            // already disconnected together with the level input
+          }
+        },
+      };
+    }
+
+    const splitter = bus.ctx.createChannelSplitter(2);
+    const route = (hostChannel: number, guestChannel: number) => {
+      splitter.disconnect();
+      splitter.connect(bus.merger, hostChannel, 0);
+      splitter.connect(bus.merger, guestChannel, 1);
+    };
+    source.connect(splitter);
+    route(layout.hostChannel, layout.guestChannel);
+    return {
+      setChannels: route,
+      disconnect: () => {
+        splitter.disconnect();
+        try {
+          source.disconnect(splitter);
+        } catch {
+          // already disconnected together with the level input
+        }
+      },
+    };
+  };
+
+  /** The stream the session recording records. Inputs that start or stop later join or leave it. */
+  const getRecordingStream = async (): Promise<MediaStream> => {
+    await getContext();
+    return recordBusRef.current!.dest.stream;
   };
 
   // ---------- Microphones ----------
@@ -150,6 +214,7 @@ export function useAudioInput() {
     tokens.current[slot] += 1; // cancels any start still in progress
     const open = micInputs.current[slot];
     if (!open) return;
+    open.record.disconnect();
     open.input.disconnect();
     open.stream.getTracks().forEach((t) => {
       t.onended = null;
@@ -223,10 +288,17 @@ export function useAudioInput() {
               publish(slot === 'host' ? level : levels.host, slot === 'guest' ? level : levels.guest);
             });
 
+      const record = connectRecording(
+        source,
+        slot === 'device'
+          ? { hostChannel: swappedRef.current ? 1 : 0, guestChannel: swappedRef.current ? 0 : 1 }
+          : slot
+      );
+
       // Device unplugged
       if (track) track.onended = () => fail('Mikrofon bağlantısı kesildi.');
 
-      micInputs.current[slot] = { stream, input };
+      micInputs.current[slot] = { stream, input, record };
       setSlotStatus(slot, { state: 'active' });
       enumerateDevices(); // labels are available now
     } catch (err) {
@@ -250,6 +322,7 @@ export function useAudioInput() {
     if (open) {
       open.source.onended = null;
       open.source.stop();
+      open.record.disconnect();
       open.input.disconnect();
       fileRef.current = null;
     }
@@ -284,11 +357,12 @@ export function useAudioInput() {
     source.buffer = buffer;
     const sensitivity = useSessionStore.getState().settings.micSensitivity;
     const input = connectChannelLevels(ctx, source, { sensitivity, hostChannel: 0, guestChannel: 1 }, publish);
+    const record = connectRecording(source, { hostChannel: 0, guestChannel: 1 });
     source.connect(ctx.destination); // audible, so the tester can follow
     source.onended = () => setFile((f) => ({ ...f, playing: false }));
     source.start();
 
-    fileRef.current = { source, input };
+    fileRef.current = { source, input, record };
     setFile((f) => ({ ...f, active: true, playing: true, error: null }));
   };
 
@@ -370,7 +444,10 @@ export function useAudioInput() {
     swappedRef.current = !swappedRef.current;
     setSwapped(swappedRef.current);
     const open = micInputs.current.device;
-    if (open) (open.input as ChannelLevelInput).setChannels(swappedRef.current ? 1 : 0, swappedRef.current ? 0 : 1);
+    if (open) {
+      (open.input as ChannelLevelInput).setChannels(swappedRef.current ? 1 : 0, swappedRef.current ? 0 : 1);
+      open.record.setChannels?.(swappedRef.current ? 1 : 0, swappedRef.current ? 0 : 1);
+    }
   };
 
   // ---------- Device list ----------
@@ -461,12 +538,14 @@ export function useAudioInput() {
       SLOTS.forEach((slot) => {
         const open = mics[slot];
         if (!open) return;
+        open.record.disconnect();
         open.input.disconnect();
         open.stream.getTracks().forEach((t) => { t.onended = null; t.stop(); });
         mics[slot] = null;
       });
       const ctx = ctxRef.current;
       ctxRef.current = null;
+      recordBusRef.current = null;
       if (ctx && ctx.state !== 'closed') ctx.close();
     };
   }, []);
@@ -503,6 +582,7 @@ export function useAudioInput() {
     stopFile: stopAll,
     noise,
     measureNoise,
+    getRecordingStream,
     canMeasureNoise: tracking && micsReady && noise.state !== 'measuring',
   };
 }
