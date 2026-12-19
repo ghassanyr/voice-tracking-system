@@ -2,6 +2,7 @@
  * App settings, stored in settings.json in the project root.
  * settings.json is git-ignored, so these defaults are used for any key the file does not have.
  * To add a setting: add it to AppSettings and DEFAULT_SETTINGS. Existing settings.json files keep working.
+ * To show it on the settings page, also add one entry to SETTING_FIELDS in setting-fields.ts.
  */
 import type { DetectionSettings } from '@/audio/detection';
 

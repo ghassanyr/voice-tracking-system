@@ -8,6 +8,7 @@ import type { Question } from '@/session/types';
 import { QuestionStopwatch } from '@/session/question-stopwatch';
 import { useSessionStore } from '@/session/store';
 import { formatTime, timerColor, type TimerColor } from '@/session/timer';
+import type { RecordingStatus } from '@/recording/podcast-recorder';
 
 export type TestSpeaker = 'host' | 'guest' | 'silence';
 
@@ -18,6 +19,13 @@ interface SessionScreenProps {
   listening: Record<Role, boolean>;
   /** Test mode controls. Only passed when the real microphones are not running. */
   test?: { active: TestSpeaker | null; onSelect: (speaker: TestSpeaker) => void; file: FileTestProps };
+  /** State of the session recording, shown in the top left corner */
+  recording?: RecordingStatus;
+  /**
+   * Called on every question change and when the closing screen opens or closes,
+   * with the guest time of every question in milliseconds.
+   */
+  onProgress?: (guestMs: number[], finished: boolean) => void;
 }
 
 const TIMER_BOX_CLS: Record<TimerColor, string> = {
@@ -33,7 +41,7 @@ const TEST_BUTTONS: { speaker: TestSpeaker; label: string }[] = [
 ];
 
 /** The shared screen the host and guest watch during the session. */
-export default function SessionScreen({ title, questions, listening, test }: SessionScreenProps) {
+export default function SessionScreen({ title, questions, listening, test, recording, onProgress }: SessionScreenProps) {
   // 0 .. questions.length - 1 is a question, questions.length is the closing screen
   const position = useSessionStore((s) => s.position);
   const paused = useSessionStore((s) => s.paused);
@@ -55,6 +63,17 @@ export default function SessionScreen({ title, questions, listening, test }: Ses
   React.useEffect(() => {
     stopwatch.update(questionIndex, guestSpeaking, blocked, guestStartMs, performance.now());
   }, [stopwatch, questionIndex, guestSpeaking, blocked, guestStartMs]);
+
+  // Report the times when the position changes. Runs after the effect above, so the
+  // question that was just left has already been stopped and saved in the stopwatch.
+  const onProgressRef = React.useRef(onProgress);
+  React.useEffect(() => {
+    onProgressRef.current = onProgress;
+  }, [onProgress]);
+  React.useEffect(() => {
+    const now = performance.now();
+    onProgressRef.current?.(questions.map((_, i) => stopwatch.elapsedMs(now, i)), finished);
+  }, [stopwatch, questions, position, finished]);
 
   // Refresh the shown time, rounded to 0.1 s so the screen does not redraw every frame
   React.useEffect(() => {
@@ -103,6 +122,7 @@ export default function SessionScreen({ title, questions, listening, test }: Ses
 
   return (
     <div className="flex h-screen flex-col bg-zinc-950 text-white">
+      {recording && <RecordingBadge status={recording} />}
       {/* Sliding area: the question panel, then the closing panel */}
       <div className="relative flex-1 overflow-hidden">
         <div
@@ -239,6 +259,29 @@ function ShortcutButton({ label, shortcut, ariaShortcut, onClick, disabled }: Sh
         className="pointer-events-none absolute bottom-full left-1/2 mb-2 -translate-x-1/2 whitespace-nowrap rounded-md bg-white px-3 py-1 text-base font-medium text-black opacity-0 transition-opacity group-hover:opacity-100"
       >
         Kısayol: {shortcut}
+      </span>
+    </div>
+  );
+}
+
+const RECORDING_TEXT: Record<RecordingStatus['state'], string> = {
+  idle: '',
+  starting: 'Kayıt başlatılıyor…',
+  recording: 'Kayıt',
+  paused: 'Kayıt duraklatıldı',
+  error: 'Kayıt hatası',
+};
+
+/** Small recording indicator in the top left corner. */
+function RecordingBadge({ status }: { status: RecordingStatus }) {
+  if (status.state === 'idle') return null;
+  const dot =
+    status.state === 'recording' ? 'bg-red-500 animate-pulse' : status.state === 'error' ? 'bg-amber-400' : 'bg-zinc-500';
+  return (
+    <div className="fixed left-4 top-4 z-10 flex items-center gap-2 text-sm text-zinc-400" role="status">
+      <span className={`h-3 w-3 rounded-full ${dot}`} aria-hidden="true" />
+      <span className={status.state === 'error' ? 'text-amber-400' : undefined}>
+        {status.error ?? RECORDING_TEXT[status.state]}
       </span>
     </div>
   );
