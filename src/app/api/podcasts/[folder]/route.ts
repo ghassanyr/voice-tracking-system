@@ -2,7 +2,9 @@
  * PUT /api/podcasts/<folder>
  * Saves the guest time per question. Called on every question change and when the session ends,
  * so a crash loses at most the current question.
- * Body: { guestSeconds: number[], finished: boolean }
+ * Body: { guestSeconds: number[], finished: boolean, endedAt?: string }
+ * `endedAt` is when the closing screen opened. It is sent because a failed save is tried again
+ * later, and the time of that retry is not the end of the session.
  * Only the times and the end time change: the setup written at the start is kept as it is.
  */
 import { promises as fs } from 'fs';
@@ -14,7 +16,7 @@ export async function PUT(request: Request, { params }: { params: Promise<{ fold
   if (!dir) return Response.json({ error: 'Podcast not found' }, { status: 404 });
 
   const body: unknown = await request.json().catch(() => null);
-  const { guestSeconds, finished } = (body ?? {}) as Record<string, unknown>;
+  const { guestSeconds, finished, endedAt } = (body ?? {}) as Record<string, unknown>;
   if (
     !Array.isArray(guestSeconds) ||
     !guestSeconds.every((s) => Number.isFinite(s) && s >= 0) ||
@@ -34,7 +36,8 @@ export async function PUT(request: Request, { params }: { params: Promise<{ fold
     q.guestSeconds = Math.round(guestSeconds[i] * 10) / 10;
   });
   data.updatedAt = now;
-  data.endedAt = finished ? now : null;
+  const sentEnd = typeof endedAt === 'string' && !Number.isNaN(Date.parse(endedAt)) ? new Date(endedAt).toISOString() : null;
+  data.endedAt = finished ? (sentEnd ?? now) : null;
   await writeJsonAtomic(file, data);
   return Response.json({ ok: true });
 }

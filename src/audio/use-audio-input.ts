@@ -53,7 +53,13 @@ const NO_PROCESSING = { echoCancellation: false, autoGainControl: false, noiseSu
 /** Joins an input to the recording: see connectRecording */
 type RecordLink = { disconnect: () => void; setChannels?: (hostChannel: number, guestChannel: number) => void };
 /** Everything the session recording hears: host on the left channel, guest on the right */
-type RecordBus = { ctx: AudioContext; merger: ChannelMergerNode; dest: MediaStreamAudioDestinationNode };
+type RecordBus = {
+  ctx: AudioContext;
+  merger: ChannelMergerNode;
+  dest: MediaStreamAudioDestinationNode;
+  /** Always connected, silent: see getContext */
+  keepAlive: ConstantSourceNode;
+};
 
 function rootMeanSquare(values: number[]): number {
   if (values.length === 0) return 0;
@@ -141,7 +147,15 @@ export function useAudioInput() {
       const merger = ctx.createChannelMerger(2);
       const dest = ctx.createMediaStreamDestination();
       merger.connect(dest);
-      recordBusRef.current = { ctx, merger, dest };
+      // The browser produces no recording data while nothing is connected to the bus: with test
+      // buttons only, or after a test file ends, the recording would stop and come out shorter than
+      // the session. A source that always plays silence keeps it running for the whole session.
+      const keepAlive = ctx.createConstantSource();
+      keepAlive.offset.value = 0;
+      keepAlive.connect(merger, 0, 0);
+      keepAlive.connect(merger, 0, 1);
+      keepAlive.start();
+      recordBusRef.current = { ctx, merger, dest, keepAlive };
     }
     if (ctx.state === 'suspended') await ctx.resume();
     await loadLevelWorklets(ctx);

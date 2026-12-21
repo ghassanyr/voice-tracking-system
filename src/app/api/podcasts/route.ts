@@ -1,7 +1,8 @@
 /**
  * POST /api/podcasts
  * Called when a session starts. Creates the podcast's own folder and its podcast.json.
- * Body: { title, questions: [{ text, suggestedAnswerDuration }] }
+ * Body: { title, questions: [{ text, suggestedAnswerDuration }], audio }
+ * `audio` is false when the browser cannot record webm: the times are then saved without audio.
  * Returns: { folder }
  */
 import path from 'path';
@@ -14,11 +15,14 @@ import {
   type PodcastFile,
 } from '@/podcasts/storage';
 
-function isSetup(body: unknown): body is { title: string; questions: { text: string; suggestedAnswerDuration: number }[] } {
+function isSetup(
+  body: unknown
+): body is { title: string; questions: { text: string; suggestedAnswerDuration: number }[]; audio?: boolean } {
   if (typeof body !== 'object' || body === null) return false;
-  const { title, questions } = body as Record<string, unknown>;
+  const { title, questions, audio } = body as Record<string, unknown>;
   return (
     typeof title === 'string' &&
+    (audio === undefined || typeof audio === 'boolean') &&
     Array.isArray(questions) &&
     questions.length > 0 &&
     questions.every(
@@ -41,7 +45,7 @@ export async function POST(request: Request) {
     createdAt: now,
     updatedAt: now,
     endedAt: null,
-    audioFile: AUDIO_FILE,
+    audioFile: body.audio === false ? null : AUDIO_FILE,
     audioChannels: { left: 'host', right: 'guest' },
     questions: body.questions.map((q) => ({
       text: q.text,

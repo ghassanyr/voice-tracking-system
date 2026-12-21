@@ -21,7 +21,8 @@ export interface PodcastFile {
   updatedAt: string;
   /** Set when the closing screen is reached, cleared again if the host goes back */
   endedAt: string | null;
-  audioFile: string;
+  /** null when the browser could not record webm */
+  audioFile: string | null;
   /** Which recording channel holds whom */
   audioChannels: { left: 'host'; right: 'guest' };
   questions: { text: string; suggestedAnswerDuration: number; guestSeconds: number }[];
