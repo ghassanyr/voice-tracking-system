@@ -4,7 +4,7 @@ A local web app that keeps podcast guests on time. A host and one guest each wea
 
 ## Status
 
-In early development. The application skeleton (Next.js, TypeScript, Tailwind CSS) is in place and builds. The features below are planned for v1 and are not built yet.
+In development. Steps 1 to 4 of the project steps are built: audio input and test mode, channel-based detection with the tolerances, the stopwatch and session screen, and the recording with the podcast folders and the settings page. Not built yet: the voice strategy, the guided setup check that picks the strategy, auto-advance, and the laptop microphone as a test input. The real microphone set has not been tested.
 
 ## Getting started
 
@@ -56,7 +56,7 @@ pm2 delete voice-tracking-system
 
 1. The host creates a podcast: a title, a list of questions, and a target guest time per question. The list is fixed once the session starts.
 2. The app detects who is speaking and drives the stopwatch.
-3. The host moves to the next question with a button or keyboard shortcut, and can go back to the previous question or pause the stopwatch. Auto-advance is an optional setting.
+3. The host moves to the next question with a button or keyboard shortcut, and can go back to the previous question or pause the stopwatch. Auto-advance is planned as an optional setting, not built yet.
 4. The audio and the results are saved in the podcast's folder.
 
 ### Stopwatch
@@ -166,7 +166,7 @@ Planned, not installed yet:
   - `audio.webm` is the recording, audio only, with the host on the left channel and the guest on the right. MediaRecorder hands over a piece every 3 seconds and each piece is appended to the file, so a crash loses only the last seconds. A piece that fails is tried again until it is saved.
   - The recording covers the whole session, also when no source is giving audio (no microphone, only the test buttons, or a test file that has ended). The browser produces no recording data while nothing is connected, so a source that always plays silence stays connected to the recording.
   - The recording pauses on the closing screen and continues in the same file if the host goes back. Pauses are not in the recording.
-  - When the closing screen opens, the recording's duration is written into the file's header, so players show the length and can seek. If the host goes back and ends again, the duration is updated. A session left without reaching the closing screen (the tab is closed or reloaded) keeps its audio, but has no duration in the header.
+  - When the closing screen opens, the recording's duration is written into the file's header, so players show the length and can seek. If the host goes back and ends again, the duration is updated. A retried request after a lost answer does not add it twice. If the server cannot write the duration, it is skipped after 3 tries, so the recording goes on and only the header lacks the duration. A session left without reaching the closing screen (the tab is closed or reloaded) keeps its audio, but has no duration in the header.
   - If the browser cannot record webm, the folder and `podcast.json` are still created and the times are saved, without audio (`audioFile` is `null`). The session screen says so.
   - The top left corner of the session screen shows "Kayıt" only once audio has really been saved to the file. If no audio arrives for 9 seconds while recording, it shows a warning instead.
   - Titles are sanitized for file names (Turkish letters become plain letters, everything else becomes "-"). Duplicate titles get "-2", "-3" and so on, so one podcast never overwrites another.

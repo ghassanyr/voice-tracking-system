@@ -4,12 +4,15 @@
  * and seek. Called when the closing screen opens, after the last audio piece is saved.
  * Body: { durationMs, size }. `size` is how many bytes the browser has saved: if the file has
  * another size, nothing is written (409).
+ * One exception: a retry after a lost answer. The duration was then already added, so the file is
+ * a few bytes longer than `size` and has a Duration. The value is written again and the new size
+ * returned, like for a retried audio piece.
  * Returns: { size }, the file size afterwards (the header can grow by a few bytes).
  */
 import { promises as fs } from 'fs';
 import path from 'path';
 import { AUDIO_FILE, existingFolder } from '@/podcasts/storage';
-import { setWebmDuration } from '@/podcasts/webm-duration';
+import { MAX_DURATION_GROWTH, hasWebmDuration, setWebmDuration } from '@/podcasts/webm-duration';
 
 export async function PUT(request: Request, { params }: { params: Promise<{ folder: string }> }) {
   const dir = await existingFolder((await params).folder);
@@ -23,7 +26,11 @@ export async function PUT(request: Request, { params }: { params: Promise<{ fold
 
   const file = path.join(dir, AUDIO_FILE);
   const current = await fs.stat(file).then((s) => s.size, () => 0);
-  if (current !== size) return Response.json({ error: 'Audio file has an unexpected size', size: current }, { status: 409 });
+  const grown = current - (size as number);
+  const retried = grown > 0 && grown <= MAX_DURATION_GROWTH && (await hasWebmDuration(file));
+  if (current !== size && !retried) {
+    return Response.json({ error: 'Audio file has an unexpected size', size: current }, { status: 409 });
+  }
   if (current === 0) return Response.json({ size: 0 }); // nothing recorded yet
 
   try {

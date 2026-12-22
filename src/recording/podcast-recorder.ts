@@ -30,6 +30,12 @@ const PIECE_MS = 3000;
 const NO_DATA_MS = 3 * PIECE_MS;
 /** Wait before trying a failed request again */
 const RETRY_MS = 2000;
+/**
+ * The server may refuse to write the duration (for example a header it cannot read). It is then
+ * given up after this many answers, so the audio after it is still saved. The duration is only a
+ * convenience for players, the audio itself is fine.
+ */
+const DURATION_TRIES = 3;
 const MIME_TYPES = ['audio/webm;codecs=opus', 'audio/webm'];
 
 const MESSAGES = {
@@ -257,6 +263,8 @@ export class PodcastRecorder {
   private async sendAudio() {
     if (this.sendingAudio) return;
     this.sendingAudio = true;
+    /** Error answers from the server for the duration task at the front of the queue */
+    let durationRefusals = 0;
     while (this.tasks.length > 0 && !this.audioError) {
       const task = this.tasks[0];
       try {
@@ -273,10 +281,20 @@ export class PodcastRecorder {
                 body: JSON.stringify({ durationMs: task.ms, size: this.savedBytes }),
               });
         if (res.status === 409 || res.status === 404) throw new FatalAudioError(MESSAGES.fileChanged);
+        if (!res.ok && task.kind === 'duration' && ++durationRefusals >= DURATION_TRIES) {
+          // The server answered, so the file is unchanged: skip the duration and go on with the audio
+          console.error(`Could not write the duration (HTTP ${res.status}), skipping it`);
+          durationRefusals = 0;
+          this.tasks.shift();
+          this.pieceRetry = false;
+          this.emit();
+          continue;
+        }
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         // The server says how big the file is now. Writing the duration can make it a few bytes longer.
         this.savedBytes = ((await res.json()) as { size: number }).size;
         this.tasks.shift();
+        durationRefusals = 0;
         if (task.kind === 'piece') this.audioSaved = true;
         this.pieceRetry = false;
         this.emit();

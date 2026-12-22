@@ -132,6 +132,29 @@ function grownSize(head: Buffer, el: Element, extra: number): Buffer {
 }
 
 /**
+ * The most the file can grow when the Duration element is added: the 11 byte element, plus up to
+ * 7 bytes each if the size numbers of Info and Segment need more bytes.
+ */
+export const MAX_DURATION_GROWTH = 11 + 7 + 7;
+
+/** Whether the header of `file` already has a Duration element. False if it cannot be read. */
+export async function hasWebmDuration(file: string): Promise<boolean> {
+  try {
+    const handle = await fs.open(file, 'r');
+    try {
+      const size = (await handle.stat()).size;
+      const head = Buffer.alloc(Math.min(HEAD_BYTES, size));
+      await handle.read(head, 0, head.length, 0);
+      return parseHeader(head).duration !== undefined;
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Sets the duration in the header of `file`.
  * @returns The file size afterwards: adding the Duration element makes the file at least 11 bytes longer.
  */
@@ -181,9 +204,15 @@ export async function setWebmDuration(file: string, durationMs: number): Promise
   ]);
 
   const tmp = `${file}.tmp`;
-  const out = createWriteStream(tmp);
-  out.write(newHead);
-  await pipeline(createReadStream(file, { start: info.dataAt }), out);
-  await fs.rename(tmp, file);
+  try {
+    const out = createWriteStream(tmp);
+    out.write(newHead);
+    await pipeline(createReadStream(file, { start: info.dataAt }), out);
+    await fs.rename(tmp, file);
+  } catch (err) {
+    // The original file is untouched until the rename: only the temporary file is removed
+    await fs.rm(tmp, { force: true });
+    throw err;
+  }
   return (await fs.stat(file)).size;
 }
