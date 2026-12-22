@@ -9,6 +9,7 @@ import SessionScreen, { type TestSpeaker } from '@/components/SessionScreen';
 import FileTestControls from '@/components/FileTestControls';
 import SettingsButton from '@/components/SettingsButton';
 import SpeakerBoxes from '@/components/SpeakerBoxes';
+import { PodcastRecorder, type RecordingStatus } from '@/recording/podcast-recorder';
 
 // Browser only: the setup screen reads its saved draft from localStorage on first render
 const SetupScreen = dynamic(() => import('@/components/SetupScreen'), { ssr: false });
@@ -39,6 +40,11 @@ export default function Home() {
   // Session: setup screen first, then the session screen
   const [view, setView] = React.useState<'setup' | 'session'>('setup');
   const [podcast, setPodcast] = React.useState<{ title: string; questions: Question[] } | null>(null);
+
+  // Session recording: audio and guest times go into the podcast's folder
+  const recorderRef = React.useRef<PodcastRecorder | null>(null);
+  const [recording, setRecording] = React.useState<RecordingStatus>({ state: 'idle' });
+  React.useEffect(() => () => recorderRef.current?.stop(), []);
 
   const { tracking, testMode, startTest, stopTest, canStart, isBusy, microphones } = input;
   const fileTest = { file: input.file, onPick: input.pickFile, onRestart: input.playFile, onStop: input.stopFile };
@@ -95,7 +101,20 @@ export default function Home() {
     if (!tracking && !input.file.playing && canStart) input.startTracking();
     setPodcast({ title, questions });
     setView('session');
+
+    recorderRef.current?.stop();
+    const recorder = new PodcastRecorder(setRecording);
+    recorderRef.current = recorder;
+    recorder.start({ title, questions }, input.getRecordingStream);
   };
+
+  const onProgress = React.useCallback((guestMs: number[], finished: boolean) => {
+    const recorder = recorderRef.current;
+    if (!recorder) return;
+    recorder.saveProgress(guestMs, finished);
+    if (finished) recorder.pause();
+    else recorder.resume();
+  }, []);
 
   if (view === 'session' && podcast) {
     const activeTest =
@@ -107,6 +126,8 @@ export default function Home() {
           title={podcast.title}
           questions={podcast.questions}
           listening={listening}
+          recording={recording}
+          onProgress={onProgress}
           test={
             tracking
               ? undefined

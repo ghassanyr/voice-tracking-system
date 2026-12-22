@@ -5,20 +5,15 @@
  * The browser cannot read files on disk, so the page asks this route instead.
  *
  * PUT /api/settings
- * Changes the settings the app can edit and keeps everything else in the file.
+ * Changes the settings listed in src/settings/setting-fields.ts and keeps everything else in the file.
  */
 import { promises as fs } from 'fs';
 import path from 'path';
 import { connection } from 'next/server';
 import { DEFAULT_SETTINGS } from '@/settings/settings';
+import { isValidSettingValue } from '@/settings/setting-fields';
 
 const SETTINGS_PATH = path.join(process.cwd(), 'settings.json');
-
-/** The settings the app may write, with the values each one accepts */
-const EDITABLE: Record<string, (value: number) => boolean> = {
-  yellowRemainingSeconds: (v) => v >= 0,
-  ambientNoiseFloor: (v) => v >= 0 && v <= 1,
-};
 
 export async function GET() {
   // Always read the file at request time, never a copy from build time
@@ -52,9 +47,8 @@ export async function PUT(request: Request) {
     typeof change === 'object' &&
     change !== null &&
     !Array.isArray(change) &&
-    Object.entries(change).every(
-      ([key, value]) => Object.hasOwn(EDITABLE, key) && Number.isFinite(value) && EDITABLE[key](value)
-    );
+    // Only the settings listed in setting-fields.ts, with a value they accept
+    Object.entries(change).every(([key, value]) => isValidSettingValue(key, value));
   if (!valid) return Response.json({ error: 'Invalid settings' }, { status: 400 });
 
   let saved = {};
