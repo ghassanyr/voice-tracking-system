@@ -11,14 +11,21 @@ import type { AppSettings } from '@/settings/settings';
 type NumberKey = { [K in keyof AppSettings]: AppSettings[K] extends number ? K : never }[keyof AppSettings];
 type ChoiceKey = { [K in keyof AppSettings]: AppSettings[K] extends string ? K : never }[keyof AppSettings];
 
-export type SettingSection = 'Kronometre' | 'Algılama' | 'Mikrofon ve ortam gürültüsü';
-export const SETTING_SECTIONS: SettingSection[] = ['Kronometre', 'Algılama', 'Mikrofon ve ortam gürültüsü'];
+export type SettingSection = 'Kronometre' | 'Soru geçişi' | 'Algılama' | 'Mikrofon ve ortam gürültüsü';
+export const SETTING_SECTIONS: SettingSection[] = [
+  'Kronometre',
+  'Soru geçişi',
+  'Algılama',
+  'Mikrofon ve ortam gürültüsü',
+];
 
 interface FieldBase {
   section: SettingSection;
   label: string;
   /** One short line under the field */
   help?: string;
+  /** Cannot be changed while a session is running */
+  setupOnly?: boolean;
 }
 export interface NumberField extends FieldBase {
   kind: 'number';
@@ -45,13 +52,36 @@ export const SETTING_FIELDS: SettingField[] = [
     step: 1,
   },
   {
+    section: 'Soru geçişi',
+    kind: 'choice',
+    key: 'autoAdvance',
+    label: 'Otomatik ilerleme',
+    help: 'Konuk cevap verdikten sonra sunucu konuşunca sonraki soruya geçilir. Son soruyu siz bitirirsiniz.',
+    options: [
+      { value: 'off', label: 'Kapalı' },
+      { value: 'on', label: 'Açık' },
+    ],
+  },
+  {
+    section: 'Soru geçişi',
+    kind: 'number',
+    key: 'autoAdvanceSeconds',
+    label: 'Otomatik ilerleme süresi (saniye)',
+    help: 'Sunucu bu kadar konuşunca geçilir. Başlangıç toleransından önce geçilmez.',
+    min: 1,
+    max: 60,
+    step: 0.5,
+  },
+  {
     section: 'Algılama',
     kind: 'choice',
     key: 'strategy',
     label: 'Algılama yöntemi',
+    help: 'Kanal tabanlı: herkesin sesi ayrı kanalda. Ses tabanlı: iki ses tek kanalda karışık.',
+    setupOnly: true,
     options: [
       { value: 'channel', label: 'Kanal tabanlı' },
-      { value: 'voice', label: 'Ses tabanlı (henüz hazır değil)', disabled: true },
+      { value: 'voice', label: 'Ses tabanlı' },
     ],
   },
   {
@@ -93,6 +123,26 @@ export const SETTING_FIELDS: SettingField[] = [
     min: 1,
     max: 20,
     step: 0.1,
+  },
+  {
+    section: 'Algılama',
+    kind: 'number',
+    key: 'voiceSampleSeconds',
+    label: 'Ses örneği süresi (saniye)',
+    help: 'Ses tabanlı yöntem her kişiden bu kadar konuşma ister.',
+    min: 10,
+    max: 120,
+    step: 5,
+  },
+  {
+    section: 'Algılama',
+    kind: 'number',
+    key: 'voiceWindowSeconds',
+    label: 'Ses karşılaştırma süresi (saniye)',
+    help: 'Ses tabanlı yöntem için. Uzun süre daha doğru ama daha geç karar verir.',
+    min: 1,
+    max: 6,
+    step: 0.5,
   },
   {
     section: 'Mikrofon ve ortam gürültüsü',

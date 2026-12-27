@@ -28,6 +28,9 @@ interface SessionScreenProps {
   onProgress?: (guestMs: number[], finished: boolean) => void;
 }
 
+/** The start button is where the controls appear, so a double click on it must not press one of them */
+const IGNORE_CLICKS_MS = 500;
+
 const TIMER_BOX_CLS: Record<TimerColor, string> = {
   green: 'bg-green-600 text-white',
   yellow: 'bg-yellow-400 text-black',
@@ -45,13 +48,18 @@ export default function SessionScreen({ title, questions, listening, test, recor
   // 0 .. questions.length - 1 is a question, questions.length is the closing screen
   const position = useSessionStore((s) => s.position);
   const paused = useSessionStore((s) => s.paused);
-  const guestSpeaking = useSessionStore((s) => s.speaker === 'guest');
+  const waitingForHost = useSessionStore((s) => s.waitingForHost);
+  const guestSpeaking = useSessionStore((s) => s.speaker === 'guest' && !s.waitingForHost);
   const guestStartMs = useSessionStore((s) => s.guestStartMs);
+  const guestEndMs = useSessionStore((s) => s.guestEndMs);
+  const countFromMs = useSessionStore((s) => s.countFromMs);
   const yellowRemainingSeconds = useSessionStore((s) => s.settings.yellowRemainingSeconds);
+  const goNext = useSessionStore((s) => s.goNext);
   const goPrevious = useSessionStore((s) => s.goPrevious);
   const togglePause = useSessionStore((s) => s.togglePause);
   const [stopwatch] = React.useState(() => new QuestionStopwatch());
   const [elapsedMs, setElapsedMs] = React.useState(0);
+  const [openedAt] = React.useState(() => performance.now());
 
   const finished = position >= questions.length;
   const questionIndex = Math.min(position, questions.length - 1);
@@ -61,8 +69,9 @@ export default function SessionScreen({ title, questions, listening, test, recor
 
   // Tell the stopwatch whenever the question, the speaker or the pause changes
   React.useEffect(() => {
-    stopwatch.update(questionIndex, guestSpeaking, blocked, guestStartMs, performance.now());
-  }, [stopwatch, questionIndex, guestSpeaking, blocked, guestStartMs]);
+    const now = performance.now();
+    stopwatch.update(questionIndex, countFromMs, guestSpeaking, blocked, guestStartMs, guestEndMs, now);
+  }, [stopwatch, questionIndex, countFromMs, guestSpeaking, blocked, guestStartMs, guestEndMs]);
 
   // Report the times when the position changes. Runs after the effect above, so the
   // question that was just left has already been stopped and saved in the stopwatch.
@@ -86,10 +95,6 @@ export default function SessionScreen({ title, questions, listening, test, recor
     return () => cancelAnimationFrame(frame);
   }, [stopwatch]);
 
-  const goNext = React.useCallback(
-    () => useSessionStore.getState().goNext(questions.length),
-    [questions.length]
-  );
   const resetQuestion = React.useCallback(() => stopwatch.resetCurrent(performance.now()), [stopwatch]);
 
   // Keyboard shortcuts: Space next, Z previous, P pause, R reset the current question's time
@@ -158,9 +163,9 @@ export default function SessionScreen({ title, questions, listening, test, recor
                     <div className="text-2xl font-semibold">Süre doldu</div>
                   </>
                 )}
-                {paused && (
+                {(paused || waitingForHost) && (
                   <div className="rounded-lg bg-black/30 px-4 py-1 text-2xl font-semibold text-white">
-                    Duraklatıldı
+                    {paused ? 'Duraklatıldı' : 'Sunucu bekleniyor'}
                   </div>
                 )}
               </div>
@@ -176,7 +181,12 @@ export default function SessionScreen({ title, questions, listening, test, recor
       </div>
 
       {/* Controls stay in place, also on the closing screen */}
-      <footer className="flex flex-col items-center gap-2 border-t border-zinc-800 px-8 py-3">
+      <footer
+        onClickCapture={(e) => {
+          if (performance.now() - openedAt < IGNORE_CLICKS_MS) e.stopPropagation();
+        }}
+        className="flex flex-col items-center gap-2 border-t border-zinc-800 px-8 py-3"
+      >
         <div className="flex gap-4">
           <ShortcutButton label="Sıfırla" shortcut="R" ariaShortcut="R" onClick={resetQuestion} disabled={finished} />
           <ShortcutButton label="Önceki" shortcut="Z" ariaShortcut="Z" onClick={goPrevious} disabled={position === 0} />

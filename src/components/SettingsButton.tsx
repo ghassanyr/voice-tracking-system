@@ -10,7 +10,7 @@ import type { AppSettings } from '@/settings/settings';
  * Gear icon in the top right corner. Opens the settings page, built from SETTING_FIELDS.
  * The session screen ignores its keyboard shortcuts while a dialog is open.
  */
-export default function SettingsButton() {
+export default function SettingsButton({ inSession = false }: { inSession?: boolean }) {
   const dialogRef = React.useRef<HTMLDialogElement>(null);
   /** What is typed in each field, by setting key */
   const [values, setValues] = React.useState<Record<string, string>>({});
@@ -48,7 +48,8 @@ export default function SettingsButton() {
   const renderField = (field: SettingField) => {
     const value = values[field.key] ?? '';
     const onChange = (v: string) => setValues((prev) => ({ ...prev, [field.key]: v }));
-    const inputCls = 'rounded border border-zinc-600 bg-zinc-800 px-3 py-2 text-base';
+    const locked = inSession && !!field.setupOnly;
+    const inputCls = 'rounded border border-zinc-600 bg-zinc-800 px-3 py-2 text-base disabled:opacity-50';
     return (
       <label key={field.key} className="flex flex-col gap-1 text-sm">
         {field.label}
@@ -59,12 +60,18 @@ export default function SettingsButton() {
             max={field.max}
             step={field.step}
             required
+            disabled={locked}
             value={value}
             onChange={(e) => onChange(e.target.value)}
             className={inputCls}
           />
         ) : (
-          <select value={value} onChange={(e) => onChange(e.target.value)} className={`${inputCls} [color-scheme:dark]`}>
+          <select
+            value={value}
+            disabled={locked}
+            onChange={(e) => onChange(e.target.value)}
+            className={`${inputCls} [color-scheme:dark]`}
+          >
             {field.options.map((o) => (
               <option key={o.value} value={o.value} disabled={o.disabled}>
                 {o.label}
@@ -72,7 +79,9 @@ export default function SettingsButton() {
             ))}
           </select>
         )}
-        {field.help && <span className="text-xs text-zinc-400">{field.help}</span>}
+        {(locked || field.help) && (
+          <span className="text-xs text-zinc-400">{locked ? 'Oturum sırasında değiştirilemez.' : field.help}</span>
+        )}
       </label>
     );
   };

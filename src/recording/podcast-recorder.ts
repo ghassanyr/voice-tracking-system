@@ -94,9 +94,13 @@ export class PodcastRecorder {
 
   /**
    * Creates the podcast folder and starts recording.
-   * @param getStream The stream to record: host on the left channel, guest on the right
+   * @param setup `mixed` is true when both voices are on both channels
+   * @param getStream The stream to record: host on the left channel, guest on the right, or both mixed
    */
-  async start(setup: { title: string; questions: Question[] }, getStream: () => Promise<MediaStream>) {
+  async start(
+    setup: { title: string; questions: Question[]; mixed: boolean },
+    getStream: () => Promise<MediaStream>
+  ) {
     this.emit();
     const mimeType = MIME_TYPES.find((t) => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(t));
     if (!mimeType) this.audioError = MESSAGES.noWebm;
@@ -106,6 +110,7 @@ export class PodcastRecorder {
       title: setup.title,
       questions: setup.questions.map((q) => ({ text: q.text, suggestedAnswerDuration: q.suggestedAnswerDuration })),
       audio: Boolean(mimeType),
+      mixed: setup.mixed,
     });
     while (!this.folder && !this.stopped) {
       try {

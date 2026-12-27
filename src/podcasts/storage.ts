@@ -23,8 +23,8 @@ export interface PodcastFile {
   endedAt: string | null;
   /** null when the browser could not record webm */
   audioFile: string | null;
-  /** Which recording channel holds whom */
-  audioChannels: { left: 'host'; right: 'guest' };
+  /** Which recording channel holds whom. 'both' when the two voices arrive mixed: both sides are then the same */
+  audioChannels: { left: 'host'; right: 'guest' } | { left: 'both'; right: 'both' };
   questions: { text: string; suggestedAnswerDuration: number; guestSeconds: number }[];
 }
 
