@@ -3,6 +3,7 @@
  * Microphones and test files go through the same worklets, so a file exercises the real path.
  */
 import type { Measurement } from '@/audio/detection';
+import type { SideLevels } from '@/audio/setup-check';
 import { measureVoice } from '@/audio/voice-values';
 
 export interface LevelInput {
@@ -14,8 +15,13 @@ export interface ChannelLevelInput extends LevelInput {
   setChannels: (hostChannel: number, guestChannel: number) => void;
 }
 
-/** Samples per measured block of mixed sound: about 43 ms at 48 kHz, like the other worklets */
-const MIXED_BLOCK_SIZE = 2048;
+/** Samples per measured block, the same in every worklet: about 43 ms at 48 kHz */
+const BLOCK_SIZE = 2048;
+/**
+ * The worklets multiply the loudness by 5 and cut it off at 1. With this sensitivity the level is the
+ * plain loudness (RMS), which never gets above 1, so nothing is cut off.
+ */
+const PLAIN_SENSITIVITY = 1 / 5;
 
 const loaded = new WeakMap<BaseAudioContext, Promise<unknown>>();
 
@@ -99,6 +105,26 @@ export function connectChannelLevels(
   };
 }
 
+/**
+ * Both channels of one source as they arrive, for the setup check: left and right, never swapped.
+ * Same scale as the other levels, but loud speech can go above 1, because a level that is cut off
+ * would hide how much louder one side is.
+ */
+export function connectSideLevels(
+  ctx: AudioContext,
+  source: AudioNode,
+  sensitivity: number,
+  onBlock: (sides: SideLevels, blockSeconds: number) => void
+): LevelInput {
+  const scale = sensitivity / PLAIN_SENSITIVITY;
+  return connectChannelLevels(
+    ctx,
+    source,
+    { sensitivity: PLAIN_SENSITIVITY, hostChannel: 0, guestChannel: 1 },
+    (left, right) => onBlock([left * scale, right * scale], BLOCK_SIZE / ctx.sampleRate)
+  );
+}
+
 /** One source with both voices on the same channel. More channels are mixed into one. */
 export function connectMixedLevel(
   ctx: BaseAudioContext,
@@ -113,7 +139,7 @@ export function connectMixedLevel(
     channelCount: 1,
     channelCountMode: 'explicit',
     channelInterpretation: 'speakers', // two channels become their average
-    processorOptions: { sensitivity, blockSize: MIXED_BLOCK_SIZE },
+    processorOptions: { sensitivity, blockSize: BLOCK_SIZE },
   });
   node.port.onmessage = (e: MessageEvent<{ level: number; samples: Float32Array }>) => {
     const { level, samples } = e.data;
@@ -132,7 +158,7 @@ export async function measureMixedFile(
   sensitivity: number,
   onMeasurement: (measurement: Measurement, blockSeconds: number) => boolean
 ): Promise<void> {
-  let blocksLeft = Math.floor(buffer.length / MIXED_BLOCK_SIZE);
+  let blocksLeft = Math.floor(buffer.length / BLOCK_SIZE);
   if (blocksLeft === 0) return;
 
   const ctx = new OfflineAudioContext(1, buffer.length, buffer.sampleRate);

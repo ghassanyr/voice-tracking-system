@@ -1,16 +1,24 @@
 'use client';
 
 import React from 'react';
+import type { Role } from '@/audio/use-audio-input';
+import LiveLevels from '@/components/LiveLevels';
 import { useSessionStore } from '@/session/store';
 import { saveSettings } from '@/settings/save-settings';
 import { SETTING_FIELDS, SETTING_SECTIONS, isValidSettingValue, type SettingField } from '@/settings/setting-fields';
 import type { AppSettings } from '@/settings/settings';
 
+interface SettingsButtonProps {
+  /** Whether any input is currently listening for this person */
+  listening: Record<Role, boolean>;
+  inSession?: boolean;
+}
+
 /**
  * Gear icon in the top right corner. Opens the settings page, built from SETTING_FIELDS.
  * The session screen ignores its keyboard shortcuts while a dialog is open.
  */
-export default function SettingsButton({ inSession = false }: { inSession?: boolean }) {
+export default function SettingsButton({ listening, inSession = false }: SettingsButtonProps) {
   const dialogRef = React.useRef<HTMLDialogElement>(null);
   /** What is typed in each field, by setting key */
   const [values, setValues] = React.useState<Record<string, string>>({});
@@ -114,6 +122,7 @@ export default function SettingsButton({ inSession = false }: { inSession?: bool
           {SETTING_SECTIONS.map((section) => (
             <fieldset key={section} className="flex flex-col gap-3">
               <legend className="mb-2 text-sm font-semibold uppercase tracking-wide text-zinc-400">{section}</legend>
+              {section === 'Mikrofon ve ortam gürültüsü' && <LiveLevels listening={listening} />}
               {SETTING_FIELDS.filter((f) => f.section === section).map(renderField)}
             </fieldset>
           ))}
