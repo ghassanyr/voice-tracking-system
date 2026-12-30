@@ -4,7 +4,7 @@ A local web app that keeps podcast guests on time. A host and one guest each wea
 
 ## Status
 
-In development. Steps 1 to 5 of the project steps are built: audio input and test mode, channel-based detection with the tolerances, the stopwatch and session screen, the recording with the podcast folders and the settings page, and the voice strategy with its voice samples. Auto-advance is built as an optional setting. Not built yet: the guided setup check that picks the strategy. The real microphone set has not been tested. The voice strategy has had one short test with a single microphone.
+In development. Steps 1 to 6 of the project steps are implemented: audio input and test mode, channel-based detection with tolerances, the stopwatch and session screen, recording and podcast storage, the settings page, voice-based detection with voice samples, and the guided setup check with automatic strategy selection. Auto-advance is available as an optional setting. Validation with the real microphone hardware remains pending. The voice strategy has had one short test with a single microphone.
 
 ## Getting started
 
@@ -42,7 +42,7 @@ pm2 stop voice-tracking-system
 pm2 delete voice-tracking-system
 ```
 
-## Features (planned for v1)
+## Features 
 
 - A stopwatch that runs only while the guest speaks, shown next to the target time for the current question.
 - Color feedback: green, then yellow when time is running out, then red when over the target.
@@ -112,7 +112,9 @@ A guided setup check detects the audio setup and picks the strategy:
 - Two distinct channels: channel strategy.
 - Two identical channels: voice strategy.
 - One mono channel: voice strategy.
-
+- Silent channel: detects when one channel carries no voice.
+- Unclear layout: detects when the audio setup cannot be reliably classified.
+  
 The strategy can be overridden manually in settings. It cannot be changed during a session. On the setup page, "Tek cihaz, tek kanal" selects the voice strategy and the other two inputs select the channel strategy.
 
 Browser echo cancellation, noise suppression and auto-gain must be turned off. They distort the level comparison.
@@ -200,6 +202,6 @@ These are not part of v1.
 
 ## Working with AI agents
 
-Agents working on this project should read [AGENTS.md] first.# voice-tracking-system
+Agents working on this project should read [AGENTS.md](AGENTS.md) first.
 
 
