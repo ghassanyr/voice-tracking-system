@@ -30,11 +30,17 @@ interface SessionState {
   waitingForHost: boolean;
   /** The guest has answered this question since countFromMs, so the host may move on by talking (autoAdvance) */
   guestAnswered: boolean;
+  /**
+   * Seconds of sound the detection strategy looks at for one decision, in ms (0: it answers at once).
+   * Its answers come half of this late.
+   */
+  detectionWindowMs: number;
 
   /** @param timeMs The moment this answer is about */
   setDetection: (speaker: DetectedState, stateStartMs: number, audible: AudibleSpeaker, timeMs: number) => void;
   setLevels: (hostLevel: number, guestLevel: number) => void;
   setSettings: (settings: AppSettings) => void;
+  setDetectionWindow: (ms: number) => void;
   startSession: (questionCount: number) => void;
   goNext: () => void;
   goPrevious: () => void;
@@ -61,17 +67,19 @@ export const useSessionStore = create<SessionState>()((set) => ({
   countFromMs: 0,
   waitingForHost: false,
   guestAnswered: false,
+  detectionWindowMs: 0,
 
   setDetection: (speaker, stateStartMs, audible, timeMs) =>
     set((s) => {
-      const { startToleranceSeconds, voiceWindowSeconds, autoAdvance, autoAdvanceSeconds } = s.settings;
+      const { startToleranceSeconds, autoAdvance, autoAdvanceSeconds } = s.settings;
       // How long the confirmed person has talked on this question. 0 while someone else is heard.
       const talkedMs = speaker === audible ? timeMs - Math.max(stateStartMs, s.countFromMs) : 0;
 
       if (speaker === 'guest') {
-        // The end of the previous answer is no answer to this question. The voice strategy can hear it
-        // for up to its window longer, so speech that began before this question has to go on for longer.
-        const extraSeconds = stateStartMs < s.countFromMs ? voiceWindowSeconds : 0;
+        // The end of the previous answer is no answer to this question. A strategy that looks at a window of
+        // sound can hear it for up to that window longer, so speech that began before this question has to go
+        // on for longer. 0 for a strategy that answers at once.
+        const extraSeconds = stateStartMs < s.countFromMs ? s.detectionWindowMs / 1000 : 0;
         const answers =
           !s.paused && !s.waitingForHost && isLongEnough(talkedMs, startToleranceSeconds + extraSeconds);
         return { speaker, audible, guestStartMs: stateStartMs, guestAnswered: s.guestAnswered || answers };
@@ -95,6 +103,7 @@ export const useSessionStore = create<SessionState>()((set) => ({
     }),
   setLevels: (hostLevel, guestLevel) => set({ hostLevel, guestLevel }),
   setSettings: (settings) => set({ settings }),
+  setDetectionWindow: (detectionWindowMs) => set({ detectionWindowMs }),
   startSession: (questionCount) =>
     set({ questionCount, paused: false, waitingForHost: true, ...openQuestion(0, performance.now()) }),
   goNext: () =>

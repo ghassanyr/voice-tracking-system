@@ -81,17 +81,28 @@ export function useAudioInput() {
   const ambientNoiseFloor = useSessionStore((s) => s.settings.ambientNoiseFloor);
   const bleedRatio = useSessionStore((s) => s.settings.bleedRatio);
   const voiceWindowSeconds = useSessionStore((s) => s.settings.voiceWindowSeconds);
+  const voiceMinSpeechSeconds = useSessionStore((s) => s.settings.voiceMinSpeechSeconds);
+  const voicePitchDifference = useSessionStore((s) => s.settings.voicePitchDifference);
   const strategy = React.useMemo(
     () =>
       createDetectionStrategy(
-        { strategy: strategyName, ambientNoiseFloor, bleedRatio, voiceWindowSeconds },
+        {
+          strategy: strategyName,
+          ambientNoiseFloor,
+          bleedRatio,
+          voiceWindowSeconds,
+          voiceMinSpeechSeconds,
+          voicePitchDifference,
+        },
         host && guest ? { host, guest } : null
       ),
-    [strategyName, ambientNoiseFloor, bleedRatio, voiceWindowSeconds, host, guest]
+    [strategyName, ambientNoiseFloor, bleedRatio, voiceWindowSeconds, voiceMinSpeechSeconds, voicePitchDifference, host, guest]
   );
   const strategyRef = React.useRef(strategy);
   React.useEffect(() => {
     strategyRef.current = strategy;
+    // The screen shows the stopwatch as late as the strategy answers, so it never has to go back
+    useSessionStore.getState().setDetectionWindow((strategy?.windowSeconds ?? 0) * 1000);
   }, [strategy]);
 
   const [channelInputMode, setInputModeState] = React.useState<Exclude<InputMode, 'mixed'>>('two-mics');
@@ -127,7 +138,7 @@ export function useAudioInput() {
   const savingInputModeRef = React.useRef(false);
 
   // ---------- Levels and detection ----------
-  const publish = React.useCallback((hostLevel: number, guestLevel: number, voice?: VoiceValues) => {
+  const publish = React.useCallback((hostLevel: number, guestLevel: number, voice?: VoiceValues, seconds?: number) => {
     levelsRef.current = { host: hostLevel, guest: guestLevel };
     noiseRef.current?.host.push(hostLevel);
     noiseRef.current?.guest.push(guestLevel);
@@ -137,7 +148,7 @@ export function useAudioInput() {
     // Without a strategy (a voice sample is missing) nobody is ever speaking
     if (!strategyRef.current) return setDetection('silence', 0, 'none', performance.now());
     const result = strategyRef.current.detect(
-      { levels: [hostLevel, guestLevel], voice },
+      { levels: [hostLevel, guestLevel], voice, seconds },
       {
         start: settings.startToleranceSeconds,
         end: settings.endToleranceSeconds,
@@ -232,10 +243,10 @@ export function useAudioInput() {
 
   /** Joins a source with both voices in it to detection, the voice sample being taken and the recording */
   const connectMixed = (ctx: AudioContext, source: AudioNode) => {
-    const { micSensitivity } = useSessionStore.getState().settings;
-    const input = connectMixedLevel(ctx, source, micSensitivity, (measurement, blockSeconds) => {
+    const { settings } = useSessionStore.getState();
+    const input = connectMixedLevel(ctx, source, settings.micSensitivity, settings, (measurement, blockSeconds) => {
       voiceSamples.add(measurement, blockSeconds);
-      publish(...measurement.levels, measurement.voice);
+      publish(...measurement.levels, measurement.voice, measurement.seconds);
     });
     return { input, record: connectRecording(source, 'mixed') };
   };

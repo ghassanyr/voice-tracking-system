@@ -22,19 +22,14 @@ import {
 } from '@/audio/detection';
 import { mfccFit, pitchFit, type VoiceSamples } from '@/audio/voice-profile';
 
-export type VoiceSettings = ChannelSettings & Pick<DetectionSettings, 'voiceWindowSeconds'>;
-
-/** Less speech than this around a block (about 0.25 seconds) is a click or a cough, not someone talking */
-const MIN_SPEECH_BLOCKS = 6;
-/**
- * The pitch only counts when the samples differ by more than this many normal variations. For voices
- * of a similar height it made the result worse: people change their pitch more than they differ.
- */
-const CLEAR_PITCH_DIFFERENCE = 1.5;
+export type VoiceSettings = ChannelSettings &
+  Pick<DetectionSettings, 'voiceWindowSeconds' | 'voiceMinSpeechSeconds' | 'voicePitchDifference'>;
 
 /** One block of sound. The scores are above 0 for the guest and below 0 for the host, null for no speech. */
 interface Block {
   time: number;
+  /** How long the block is, in seconds */
+  seconds: number;
   mfccScore: number | null;
   pitchScore: number | null;
 }
@@ -44,6 +39,7 @@ export class VoiceBasedDetection implements SpeakerDetectionStrategy {
   private samples: VoiceSamples;
   private usePitch: boolean;
   private filter = new ToleranceFilter();
+  readonly windowSeconds: number;
   /** The blocks that are still needed, oldest first. Those from `undecided` on have no answer yet. */
   private blocks: Block[] = [];
   private undecided = 0;
@@ -52,12 +48,13 @@ export class VoiceBasedDetection implements SpeakerDetectionStrategy {
   constructor(settings: VoiceSettings, samples: VoiceSamples) {
     this.settings = settings;
     this.samples = samples;
-    this.usePitch = hasClearPitchDifference(samples);
+    this.windowSeconds = settings.voiceWindowSeconds;
+    this.usePitch = hasClearPitchDifference(samples, settings.voicePitchDifference);
   }
 
-  detect({ levels, voice }: Measurement, tolerances: Tolerances, now: number): DetectionResult {
+  detect({ levels, voice, seconds }: Measurement, tolerances: Tolerances, now: number): DetectionResult {
     if (voice) {
-      this.blocks.push({ time: now, ...this.score(levels[0], voice) });
+      this.blocks.push({ time: now, seconds: seconds ?? 0, ...this.score(levels[0], voice) });
       this.decide(tolerances, now - this.settings.voiceWindowSeconds / 2);
     } else {
       // No sound to compare, only levels per person (the test buttons)
@@ -74,7 +71,7 @@ export class VoiceBasedDetection implements SpeakerDetectionStrategy {
     this.latest = null;
   }
 
-  private score(level: number, { mfcc, pitchHz }: VoiceValues): Omit<Block, 'time'> {
+  private score(level: number, { mfcc, pitchHz }: VoiceValues): Omit<Block, 'time' | 'seconds'> {
     if (level <= this.settings.ambientNoiseFloor || !mfcc) return { mfccScore: null, pitchScore: null };
     const { host, guest } = this.samples;
     return {
@@ -99,8 +96,10 @@ export class VoiceBasedDetection implements SpeakerDetectionStrategy {
   private whoIsAudible(block: Block, half: number): AudibleSpeaker {
     if (block.mfccScore === null) return 'none';
     const around = this.blocks.filter((b) => b.time <= block.time + half);
-    const mfccScores = around.flatMap((b) => b.mfccScore ?? []);
-    if (mfccScores.length < MIN_SPEECH_BLOCKS) return 'none';
+    const speech = around.filter((b) => b.mfccScore !== null);
+    const speechSeconds = speech.reduce((sum, b) => sum + b.seconds, 0);
+    if (speech.length === 0 || speechSeconds < this.settings.voiceMinSpeechSeconds) return 'none';
+    const mfccScores = speech.map((b) => b.mfccScore!);
     const pitchScores = around.flatMap((b) => b.pitchScore ?? []);
     return average(mfccScores) + average(pitchScores) > 0 ? 'guest' : 'host';
   }
@@ -112,8 +111,8 @@ export class VoiceBasedDetection implements SpeakerDetectionStrategy {
 
 const average = (values: number[]) => (values.length ? values.reduce((sum, v) => sum + v, 0) / values.length : 0);
 
-function hasClearPitchDifference({ host, guest }: VoiceSamples): boolean {
+function hasClearPitchDifference({ host, guest }: VoiceSamples, minDifference: number): boolean {
   if (!host.pitch || !guest.pitch) return false;
   const spread = Math.sqrt((host.pitch.spread ** 2 + guest.pitch.spread ** 2) / 2);
-  return Math.abs(host.pitch.mean - guest.pitch.mean) / spread > CLEAR_PITCH_DIFFERENCE;
+  return Math.abs(host.pitch.mean - guest.pitch.mean) / spread > minDifference;
 }

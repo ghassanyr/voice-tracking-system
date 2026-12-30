@@ -2,14 +2,13 @@
  * What the voice strategy learns from one person's voice sample, and how well a block of sound
  * fits that person. A profile holds averages and spreads only, no audio.
  */
-import type { Measurement } from '@/audio/detection';
+import type { DetectionSettings, Measurement } from '@/audio/detection';
 
-/** Blocks with speech needed to learn a voice, about 5 seconds. With fewer, the spread is a guess. */
-const MIN_SPEECH_BLOCKS = 120;
-/** Blocks with a clear pitch needed to learn the pitch, about 1 second */
-const MIN_PITCH_BLOCKS = 24;
-/** Semitones. A very even sample must not make every small change of pitch count as another person. */
-const MIN_PITCH_SPREAD = 1;
+/** The settings a voice sample is learned with */
+export type LearnSettings = Pick<
+  DetectionSettings,
+  'ambientNoiseFloor' | 'voiceMinSampleSeconds' | 'voiceMinPitchSeconds' | 'voiceMinPitchSpread'
+>;
 
 export interface VoiceProfile {
   /** The average MFCCs of this voice */
@@ -39,20 +38,24 @@ export function isSpeech({ levels, voice }: Measurement, ambientNoiseFloor: numb
   return levels[0] > ambientNoiseFloor && !!voice?.mfcc;
 }
 
+const secondsOf = (blocks: Measurement[]) => blocks.reduce((sum, block) => sum + (block.seconds ?? 0), 0);
+
 /** Learns a voice from the blocks of its sample. null when there is too little speech in it. */
-export function learnVoice(sample: Measurement[], ambientNoiseFloor: number): VoiceProfile | null {
-  const speech = sample.filter((block) => isSpeech(block, ambientNoiseFloor)).map((block) => block.voice!);
-  if (speech.length < MIN_SPEECH_BLOCKS) return null;
+export function learnVoice(sample: Measurement[], settings: LearnSettings): VoiceProfile | null {
+  const speechBlocks = sample.filter((block) => isSpeech(block, settings.ambientNoiseFloor));
+  if (speechBlocks.length === 0 || secondsOf(speechBlocks) < settings.voiceMinSampleSeconds) return null;
+  const speech = speechBlocks.map((block) => block.voice!);
 
   const rows = speech.map((v) => v.mfcc!);
   const mfccMean = rows[0].map((_, i) => average(rows.map((row) => row[i])));
 
-  const pitches = speech.flatMap((v) => (v.pitchHz === null ? [] : [semitones(v.pitchHz)]));
+  const pitchBlocks = speechBlocks.filter((block) => block.voice!.pitchHz !== null);
+  const pitches = pitchBlocks.map((block) => semitones(block.voice!.pitchHz!));
   let pitch: VoiceProfile['pitch'] = null;
-  if (pitches.length >= MIN_PITCH_BLOCKS) {
+  if (pitches.length > 0 && secondsOf(pitchBlocks) >= settings.voiceMinPitchSeconds) {
     const mean = average(pitches);
     const spread = Math.sqrt(average(pitches.map((p) => (p - mean) ** 2)));
-    pitch = { mean, spread: Math.max(MIN_PITCH_SPREAD, spread) };
+    pitch = { mean, spread: Math.max(settings.voiceMinPitchSpread, spread) };
   }
   return { mfccMean, mfccSpread: learnSpread(rows, mfccMean), pitch };
 }
@@ -63,7 +66,8 @@ function learnSpread(rows: number[][], mean: number[]): number[][] {
   for (let i = 0; i < mean.length; i++) {
     for (let j = 0; j <= i; j++) {
       let sum = average(rows.map((row) => (row[i] - mean[i]) * (row[j] - mean[j])));
-      if (i === j) sum = sum * 1.02 + 1e-3; // a little extra, so the factor always exists
+      // A little extra, so the factor always exists. Not a tuning value: it only keeps the numbers stable.
+      if (i === j) sum = sum * 1.02 + 1e-3;
       for (let k = 0; k < j; k++) sum -= factor[i][k] * factor[j][k];
       factor[i][j] = i === j ? Math.sqrt(sum) : sum / factor[j][j];
     }

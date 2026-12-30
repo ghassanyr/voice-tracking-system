@@ -24,6 +24,25 @@ export interface DetectionSettings {
   voiceSampleSeconds: number;
   /** Seconds of sound the voice strategy looks at for each decision. The decision comes half of this late. */
   voiceWindowSeconds: number;
+  /** Voice strategy: less speech than this (seconds) around a block is a click or a cough, not someone talking */
+  voiceMinSpeechSeconds: number;
+  /**
+   * Voice strategy: the pitch only counts when the two samples differ by more than this many normal
+   * variations. For voices of a similar height it made the result worse: people change their pitch more
+   * than they differ.
+   */
+  voicePitchDifference: number;
+  /** How sure pitchy must be (0 to 1) that a block has a pitch. Below it the block has no clear pitch. */
+  voicePitchClarity: number;
+  /** The range of a speaking voice in Hz. A pitch outside it is a measuring mistake or not a voice. */
+  voicePitchMinHz: number;
+  voicePitchMaxHz: number;
+  /** Seconds of speech a voice sample needs at least. With less, the spread is a guess. */
+  voiceMinSampleSeconds: number;
+  /** Seconds of speech with a clear pitch a voice sample needs, to learn the pitch */
+  voiceMinPitchSeconds: number;
+  /** Semitones. A very even sample must not make every small change of pitch count as another person. */
+  voiceMinPitchSpread: number;
 }
 
 /**
@@ -46,6 +65,8 @@ export interface Measurement {
   levels: ChannelLevels;
   /** Only for one mixed channel. Missing for separate channels and the test buttons. */
   voice?: VoiceValues;
+  /** How long the block is, in seconds. Only set together with `voice`. */
+  seconds?: number;
 }
 
 /** Who is audible at this instant, before any tolerance is applied */
@@ -88,6 +109,12 @@ export type FilterResult = Omit<DetectionResult, 'levels' | 'audible' | 'time'>;
  * Allows interchangeable detection strategies (channel-based, voice-based, etc.)
  */
 export interface SpeakerDetectionStrategy {
+  /**
+   * Seconds of sound one decision looks at. The answers come half of this late, so the screen shows
+   * the stopwatch that much later and it never has to go back. 0 for a strategy that answers at once.
+   */
+  readonly windowSeconds: number;
+
   /**
    * Process a new measurement and return the detected state.
    * @param measurement The levels and, for one mixed channel, the voice values
@@ -206,6 +233,7 @@ export function audibleFromLevels([hostLevel, guestLevel]: ChannelLevels, settin
  * The start and stop waits come from the shared ToleranceFilter.
  */
 export class ChannelBasedDetection implements SpeakerDetectionStrategy {
+  readonly windowSeconds = 0;
   private settings: ChannelSettings;
   private filter = new ToleranceFilter();
 

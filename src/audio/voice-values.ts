@@ -5,22 +5,23 @@
  */
 import Meyda from 'meyda';
 import { PitchDetector } from 'pitchy';
-import type { VoiceValues } from '@/audio/detection';
+import type { DetectionSettings, VoiceValues } from '@/audio/detection';
 
-/** pitchy must be at least this sure (0 to 1), otherwise the block has no clear pitch */
-const MIN_CLARITY = 0.9;
-/** The range of a speaking voice. A pitch outside it is a measuring mistake or not a voice. */
-const MIN_PITCH_HZ = 60;
-const MAX_PITCH_HZ = 400;
-/** The usual number of MFCCs for speech. The first one is left out, see below. */
+/** The settings a block is measured with */
+export type PitchSettings = Pick<DetectionSettings, 'voicePitchClarity' | 'voicePitchMinHz' | 'voicePitchMaxHz'>;
+
+/**
+ * The usual number of MFCCs for speech. The first one is left out, see below. Not a setting: a voice
+ * sample learned with another number could not be compared any more.
+ */
 const MFCC_COUNT = 13;
-/** Average loudness below which a block is digital silence, with nothing to measure */
+/** Average loudness below which a block is digital silence, with nothing to measure. Not a tuning value. */
 const SILENCE = 1e-5;
 
 let pitchDetector: PitchDetector<Float32Array> | null = null;
 
 /** @param samples One block of one channel. Its length must be a power of 2. */
-export function measureVoice(samples: Float32Array, sampleRate: number): VoiceValues {
+export function measureVoice(samples: Float32Array, sampleRate: number, settings: PitchSettings): VoiceValues {
   const loudness = Math.sqrt(samples.reduce((sum, x) => sum + x * x, 0) / samples.length);
   if (loudness < SILENCE) return { pitchHz: null, mfcc: null };
 
@@ -28,7 +29,8 @@ export function measureVoice(samples: Float32Array, sampleRate: number): VoiceVa
     pitchDetector = PitchDetector.forFloat32Array(samples.length);
   }
   const [hz, clarity] = pitchDetector.findPitch(samples, sampleRate);
-  const clear = clarity >= MIN_CLARITY && hz >= MIN_PITCH_HZ && hz <= MAX_PITCH_HZ;
+  const clear =
+    clarity >= settings.voicePitchClarity && hz >= settings.voicePitchMinHz && hz <= settings.voicePitchMaxHz;
 
   Meyda.bufferSize = samples.length;
   Meyda.sampleRate = sampleRate;

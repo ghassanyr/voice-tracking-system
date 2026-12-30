@@ -11,13 +11,22 @@ import type { AppSettings } from '@/settings/settings';
 type NumberKey = { [K in keyof AppSettings]: AppSettings[K] extends number ? K : never }[keyof AppSettings];
 type ChoiceKey = { [K in keyof AppSettings]: AppSettings[K] extends string ? K : never }[keyof AppSettings];
 
-export type SettingSection = 'Kronometre' | 'Soru geçişi' | 'Algılama' | 'Mikrofon ve ortam gürültüsü';
+export type SettingSection =
+  | 'Kronometre'
+  | 'Soru geçişi'
+  | 'Algılama'
+  | 'Ses tabanlı yöntem'
+  | 'Mikrofon ve ortam gürültüsü';
 export const SETTING_SECTIONS: SettingSection[] = [
   'Kronometre',
   'Soru geçişi',
   'Algılama',
+  'Ses tabanlı yöntem',
   'Mikrofon ve ortam gürültüsü',
 ];
+
+/** Help for the values a voice sample is learned with */
+const RETAKE = 'Ses örnekleri yeniden alınınca geçerli olur.';
 
 interface FieldBase {
   section: SettingSection;
@@ -125,24 +134,114 @@ export const SETTING_FIELDS: SettingField[] = [
     step: 0.1,
   },
   {
-    section: 'Algılama',
+    section: 'Ses tabanlı yöntem',
     kind: 'number',
     key: 'voiceSampleSeconds',
     label: 'Ses örneği süresi (saniye)',
-    help: 'Ses tabanlı yöntem her kişiden bu kadar konuşma ister.',
+    help: 'Her kişiden bu kadar konuşma istenir.',
+    setupOnly: true,
     min: 10,
     max: 120,
     step: 5,
   },
   {
-    section: 'Algılama',
+    section: 'Ses tabanlı yöntem',
     kind: 'number',
     key: 'voiceWindowSeconds',
     label: 'Ses karşılaştırma süresi (saniye)',
-    help: 'Ses tabanlı yöntem için. Uzun süre daha doğru ama daha geç karar verir.',
+    help: 'Uzun süre daha doğru ama daha geç karar verir. Ekrandaki kronometre bunun yarısı kadar geriden gelir.',
+    setupOnly: true,
     min: 1,
     max: 6,
     step: 0.5,
+  },
+  {
+    section: 'Ses tabanlı yöntem',
+    kind: 'number',
+    key: 'voiceMinSpeechSeconds',
+    label: 'En kısa konuşma (saniye)',
+    help: 'Karşılaştırma süresinde bundan az konuşma varsa tık veya öksürük sayılır.',
+    setupOnly: true,
+    min: 0.05,
+    max: 2,
+    step: 0.05,
+  },
+  {
+    section: 'Ses tabanlı yöntem',
+    kind: 'number',
+    key: 'voicePitchDifference',
+    label: 'Ses perdesi farkı',
+    help: 'İki örneğin perdesi normal değişimin bu katından fazla farklıysa perde de kullanılır.',
+    setupOnly: true,
+    min: 0,
+    max: 5,
+    step: 0.1,
+  },
+  {
+    section: 'Ses tabanlı yöntem',
+    kind: 'number',
+    key: 'voicePitchClarity',
+    label: 'Perde netliği (0 ile 1 arası)',
+    help: `Perde bundan az netse kullanılmaz. ${RETAKE}`,
+    setupOnly: true,
+    min: 0.5,
+    max: 0.99,
+    step: 0.01,
+  },
+  {
+    section: 'Ses tabanlı yöntem',
+    kind: 'number',
+    key: 'voicePitchMinHz',
+    label: 'En düşük perde (Hz)',
+    help: RETAKE,
+    setupOnly: true,
+    min: 40,
+    max: 150,
+    step: 5,
+  },
+  {
+    section: 'Ses tabanlı yöntem',
+    kind: 'number',
+    key: 'voicePitchMaxHz',
+    label: 'En yüksek perde (Hz)',
+    help: RETAKE,
+    setupOnly: true,
+    min: 200,
+    max: 800,
+    step: 10,
+  },
+  {
+    section: 'Ses tabanlı yöntem',
+    kind: 'number',
+    key: 'voiceMinSampleSeconds',
+    label: 'Örnekte en az konuşma (saniye)',
+    help: `Dosyadan alınan örnek daha önce biterse en az bu kadar konuşma gerekir. ${RETAKE}`,
+    setupOnly: true,
+    min: 1,
+    max: 10,
+    step: 1,
+  },
+  {
+    section: 'Ses tabanlı yöntem',
+    kind: 'number',
+    key: 'voiceMinPitchSeconds',
+    label: 'Örnekte en az net perde (saniye)',
+    help: `Daha azsa perde öğrenilmez, yalnızca ses rengi kullanılır. ${RETAKE}`,
+    setupOnly: true,
+    min: 0.5,
+    max: 10,
+    step: 0.5,
+  },
+  {
+    section: 'Ses tabanlı yöntem',
+    kind: 'number',
+    key: 'voiceMinPitchSpread',
+    label: 'En az perde değişimi (yarım ton)',
+    help: `Çok düzgün okunan bir örnekte her küçük perde değişimi başka kişi sayılmasın diye. ${RETAKE}`,
+    setupOnly: true,
+    min: 0.1,
+    max: 5,
+    step: 0.1,
   },
   {
     section: 'Mikrofon ve ortam gürültüsü',
