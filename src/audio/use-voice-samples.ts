@@ -58,7 +58,7 @@ export function useVoiceSamples() {
     const taking = takingRef.current;
     if (!taking) return;
     const { role, source, speech, seconds } = taking;
-    const profile = learnVoice(speech, useSessionStore.getState().settings.ambientNoiseFloor);
+    const profile = learnVoice(speech, useSessionStore.getState().settings);
     if (!profile) return fail(role, TOO_LITTLE_SPEECH);
     cancel();
     setSamples((prev) => ({ ...prev, [role]: { profile, seconds, source } }));
@@ -84,8 +84,8 @@ export function useVoiceSamples() {
     try {
       const ctx = await getContext();
       const buffer = await ctx.decodeAudioData(await file.arrayBuffer());
-      const { micSensitivity } = useSessionStore.getState().settings;
-      await measureMixedFile(buffer, micSensitivity, (measurement, blockSeconds) => {
+      const { settings } = useSessionStore.getState();
+      await measureMixedFile(buffer, settings.micSensitivity, settings, (measurement, blockSeconds) => {
         if (isCurrent()) add(measurement, blockSeconds);
         return isCurrent(); // false once there is enough speech, or when it was cancelled
       });

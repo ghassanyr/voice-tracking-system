@@ -4,7 +4,7 @@ A local web app that keeps podcast guests on time. A host and one guest each wea
 
 ## Status
 
-In development. Steps 1 to 4 of the project steps are built: audio input and test mode, channel-based detection with the tolerances, the stopwatch and session screen, and the recording with the podcast folders and the settings page. Not built yet: the voice strategy, the guided setup check that picks the strategy, auto-advance, and the laptop microphone as a test input. The real microphone set has not been tested.
+In development. Steps 1 to 5 of the project steps are built: audio input and test mode, channel-based detection with the tolerances, the stopwatch and session screen, the recording with the podcast folders and the settings page, and the voice strategy with its voice samples. Auto-advance is built as an optional setting. Not built yet: the guided setup check that picks the strategy. The real microphone set has not been tested. The voice strategy has had one short test with a single microphone.
 
 ## Getting started
 
@@ -56,7 +56,7 @@ pm2 delete voice-tracking-system
 
 1. The host creates a podcast: a title, a list of questions, and a target guest time per question. The list is fixed once the session starts.
 2. The app detects who is speaking and drives the stopwatch.
-3. The host moves to the next question with a button or keyboard shortcut, and can go back to the previous question or pause the stopwatch. Auto-advance is planned as an optional setting, not built yet.
+3. The host moves to the next question with a button or keyboard shortcut, and can go back to the previous question or pause the stopwatch. With the optional auto-advance setting (off by default), the app moves on by itself when the host talks for a few seconds after the guest has answered. The host always ends the last question by hand.
 4. The audio and the results are saved in the podcast's folder.
 
 ### Stopwatch
@@ -69,6 +69,8 @@ pm2 delete voice-tracking-system
 - Can be paused and resumed by the host.
 - Can be reset to 0 for the current question by the host. Other questions keep their time.
 - Going back to a previous question continues from that question's saved time.
+- Starts counting only after the host has talked for the start delay, or has moved to the next question. Until then the screen shows "Sunucu bekleniyor".
+- The voice strategy decides about 1.5 seconds late (half of `voiceWindowSeconds`). The screen shows the stopwatch that much later, so the shown time never goes back when the guest stops. The saved times are not delayed. With the channel strategy there is no delay.
 
 ### Colors
 
@@ -85,6 +87,7 @@ Each question has a suggested answer duration in whole minutes. The stopwatch bo
 - A host box and a guest box sit between them (and, larger, on the setup page). A box fills with color while that mic hears a voice, and gets a thick border once the speech is confirmed after the start delay.
 - Keyboard shortcuts: Space for the next question, Z for the previous question, P to pause or resume the stopwatch, R to reset the current question's time. Hovering over a button shows its shortcut.
 - After the last question, a closing screen slides in: "Sorularımız bu kadardı, cevaplarınız için teşekkürler". The host can still go back from it.
+- The recording begins when "Oturumu başlat" is pressed, so an introduction before that is not in it.
 
 ### Tolerances
 
@@ -95,14 +98,14 @@ Two separate, configurable tolerances, roughly 2 to 3 seconds by default:
 
 A sound that is not confirmed yet is forgotten after a short gap (`maxSpeechGapSeconds`), so separate coughs or "hı hı"s do not add up to speech.
 
-When both people speak at once (overlap), the current state is kept.
+When both people speak at once (overlap), the current state is kept. The voice strategy cannot hear an overlap: it always picks one person.
 
 ## Speaker detection
 
 Detection has two interchangeable strategies behind one interface. The tolerances apply to both.
 
 1. **Channel strategy (primary).** Compares the level of each channel using an AudioWorklet. Used when the microphones arrive as separate channels, either as two devices or as one device with two channels (swappable). When both channels are above the noise floor and one is `bleedRatio` times louder, the quieter one is treated as mic bleed.
-2. **Voice strategy (fallback, built in v1).** Uses pitch and simple spectral features on a single mixed channel. The host records a short enrollment sample. Speech that does not match the host is treated as the guest.
+2. **Voice strategy (fallback, built in v1).** Compares a single mixed channel with a voice sample of each person, using spectral features and, when the two voices clearly differ, pitch. The session cannot start without a sample from both the host and the guest: the host's sample alone was not enough on a real recording. Both read a short text on the "Ses örnekleri" page. The samples must come from the microphone used in the session. No audio is kept from them, and they are cleared when the page is reloaded.
 
 A guided setup check detects the audio setup and picks the strategy:
 
@@ -110,7 +113,7 @@ A guided setup check detects the audio setup and picks the strategy:
 - Two identical channels: voice strategy.
 - One mono channel: voice strategy.
 
-The strategy can be overridden manually in settings.
+The strategy can be overridden manually in settings. It cannot be changed during a session. On the setup page, "Tek cihaz, tek kanal" selects the voice strategy and the other two inputs select the channel strategy.
 
 Browser echo cancellation, noise suppression and auto-gain must be turned off. They distort the level comparison.
 
@@ -144,10 +147,7 @@ Installed:
 - Zustand for state
 - pnpm and pm2 for building and local hosting
 - MediaRecorder with webm (session recording)
-
-Planned, not installed yet:
-
-- pitchy and Meyda, or similar small libraries (voice strategy). Not yet verified.
+- Meyda and pitchy (voice strategy)
 
 
 ## Project layout
@@ -159,11 +159,11 @@ Planned, not installed yet:
 
 ## Data and storage
 
-- **settings.json:** all settings. The settings page (gear icon) is built from `src/settings/setting-fields.ts`, and the server only accepts the values listed there. Includes the tolerances, `yellowRemainingSeconds`, `bleedRatio`, `maxSpeechGapSeconds`, mic sensitivity, the room-noise floor and how it is measured (`noiseMeasureSeconds`, `noiseFloorMultiplier`) and the strategy choice. Auto-advance is planned. More settings will be added later, so the structure must make adding one easy. Missing keys fall back to the defaults in `src/settings/settings.ts`, and the file is created from those defaults on first run.
+- **settings.json:** all settings. The settings page (gear icon) is built from `src/settings/setting-fields.ts`, and the server only accepts the values listed there. Includes the tolerances, `yellowRemainingSeconds`, `bleedRatio`, `maxSpeechGapSeconds`, mic sensitivity, the room-noise floor and how it is measured (`noiseMeasureSeconds`, `noiseFloorMultiplier`) and the strategy choice. Also includes `autoAdvance` and `autoAdvanceSeconds`, and `voiceSampleSeconds` and `voiceWindowSeconds` for the voice strategy. The voice strategy's tuning values are there as well (`voiceMinSpeechSeconds`, `voicePitchDifference`, `voicePitchClarity`, `voicePitchMinHz`, `voicePitchMaxHz`, `voiceMinSampleSeconds`, `voiceMinPitchSeconds`, `voiceMinPitchSpread`), in the "Ses tabanlı yöntem" section of the settings page. More settings will be added later, so the structure must make adding one easy. Missing keys fall back to the defaults in `src/settings/settings.ts`, and the file is created from those defaults on first run.
 - **Setup draft:** the setup screen keeps the title and questions in the browser's localStorage, so a reload does not lose them. "Temizle" clears it. This is only a convenience in that browser; the podcast folder is the real record.
 - **podcasts/<sanitized title>/:** one folder per podcast, created when the session starts, containing one JSON file and the audio file.
   - `podcast.json` holds the setup (title, questions, target times), the actual guest time per question (`guestSeconds`) and `endedAt`, the time the closing screen opened. It is saved on every question change and when the closing screen opens. A save that fails is tried again every 2 seconds until it succeeds, and the session screen shows a warning meanwhile. The file is written through a temporary file so it is never left half written.
-  - `audio.webm` is the recording, audio only, with the host on the left channel and the guest on the right. MediaRecorder hands over a piece every 3 seconds and each piece is appended to the file, so a crash loses only the last seconds. A piece that fails is tried again until it is saved.
+  - `audio.webm` is the recording, audio only, with the host on the left channel and the guest on the right. In voice strategy sessions both channels hold the same mixed sound, and `audioChannels` in `podcast.json` says `both` for left and right. MediaRecorder hands over a piece every 3 seconds and each piece is appended to the file, so a crash loses only the last seconds. A piece that fails is tried again until it is saved.
   - The recording covers the whole session, also when no source is giving audio (no microphone, only the test buttons, or a test file that has ended). The browser produces no recording data while nothing is connected, so a source that always plays silence stays connected to the recording.
   - The recording pauses on the closing screen and continues in the same file if the host goes back. Pauses are not in the recording.
   - When the closing screen opens, the recording's duration is written into the file's header, so players show the length and can seek. If the host goes back and ends again, the duration is updated. A retried request after a lost answer does not add it twice. If the server cannot write the duration, it is skipped after 3 tries, so the recording goes on and only the header lacks the duration. A session left without reaching the closing screen (the tab is closed or reloaded) keeps its audio, but has no duration in the header.
@@ -173,14 +173,14 @@ Planned, not installed yet:
 
 ## Test mode
 
-A recorded two-channel audio file (left is the host, right is the guest) can stand in for the real microphones. It goes through the same processing as a live two-channel device. The session screen also has buttons that simulate the host, the guest or silence. Only one input runs at a time.
+A recorded two-channel audio file (left is the host, right is the guest) can stand in for the real microphones. It goes through the same processing as a live two-channel device. The session screen also has buttons that simulate the host, the guest or silence. Only one input runs at a time. With the voice strategy, a one-channel file works as well, and the voice samples can also be taken from files.
 
-Using the laptop microphone alone as a test input is not supported yet.
+A single microphone, such as the laptop's, can be used with the voice strategy ("Tek cihaz, tek kanal").
 
 ## Known risks
 
 - **The microphone hardware is unverified.** The microphones are a wireless kit with one USB receiver. It is not known whether it outputs two separate channels or one mixed signal. This is why the voice strategy is part of v1. Two strategies guarantee there is always a path for any audio setup, but they do not guarantee that each path is accurate on the real hardware. Validation with the real microphone set is the final step of the project.
-- **The voice strategy is the weaker one.** Pitch and simple spectral features may struggle with similar voices, overlap or laughter. Expect to tune it.
+- **The voice strategy is the weaker one.** Pitch and simple spectral features may struggle with similar voices, overlap or laughter. Expect to tune it. With similar voices, a change of speaker can be noticed a few seconds late. When people take turns every few seconds, the guest time can come out too high.
 - **The receiver may process audio before the browser sees it** (noise gate, gain, ducking). This cannot be turned off from the browser.
 
 ## Documents

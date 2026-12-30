@@ -4,7 +4,7 @@
  */
 import type { Measurement } from '@/audio/detection';
 import type { SideLevels } from '@/audio/setup-check';
-import { measureVoice } from '@/audio/voice-values';
+import { measureVoice, type PitchSettings } from '@/audio/voice-values';
 
 export interface LevelInput {
   disconnect: () => void;
@@ -15,7 +15,10 @@ export interface ChannelLevelInput extends LevelInput {
   setChannels: (hostChannel: number, guestChannel: number) => void;
 }
 
-/** Samples per measured block, the same in every worklet: about 43 ms at 48 kHz */
+/**
+ * Samples per measured block, the same in every worklet: about 43 ms at 48 kHz.
+ * Not a setting: pitchy and Meyda need a power of 2.
+ */
 const BLOCK_SIZE = 2048;
 /**
  * The worklets multiply the loudness by 5 and cut it off at 1. With this sensitivity the level is the
@@ -130,6 +133,7 @@ export function connectMixedLevel(
   ctx: BaseAudioContext,
   source: AudioNode,
   sensitivity: number,
+  pitch: PitchSettings,
   onMeasurement: (measurement: Measurement, blockSeconds: number) => void
 ): LevelInput {
   const node = new AudioWorkletNode(ctx, 'mixed-level-worklet', {
@@ -143,8 +147,13 @@ export function connectMixedLevel(
   });
   node.port.onmessage = (e: MessageEvent<{ level: number; samples: Float32Array }>) => {
     const { level, samples } = e.data;
-    const measurement: Measurement = { levels: [level, level], voice: measureVoice(samples, ctx.sampleRate) };
-    onMeasurement(measurement, samples.length / ctx.sampleRate);
+    const seconds = samples.length / ctx.sampleRate;
+    const measurement: Measurement = {
+      levels: [level, level],
+      voice: measureVoice(samples, ctx.sampleRate, pitch),
+      seconds,
+    };
+    onMeasurement(measurement, seconds);
   };
   return wire(ctx, source, node);
 }
@@ -156,6 +165,7 @@ export function connectMixedLevel(
 export async function measureMixedFile(
   buffer: AudioBuffer,
   sensitivity: number,
+  pitch: PitchSettings,
   onMeasurement: (measurement: Measurement, blockSeconds: number) => boolean
 ): Promise<void> {
   let blocksLeft = Math.floor(buffer.length / BLOCK_SIZE);
@@ -167,7 +177,7 @@ export async function measureMixedFile(
   source.buffer = buffer;
   await new Promise<void>((resolve, reject) => {
     // The blocks can still be on their way when the rendering is done, so they are counted
-    const input = connectMixedLevel(ctx, source, sensitivity, (measurement, blockSeconds) => {
+    const input = connectMixedLevel(ctx, source, sensitivity, pitch, (measurement, blockSeconds) => {
       blocksLeft -= 1;
       if (onMeasurement(measurement, blockSeconds) && blocksLeft > 0) return;
       input.disconnect();

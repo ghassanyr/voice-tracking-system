@@ -53,6 +53,7 @@ export default function SessionScreen({ title, questions, listening, test, recor
   const guestStartMs = useSessionStore((s) => s.guestStartMs);
   const guestEndMs = useSessionStore((s) => s.guestEndMs);
   const countFromMs = useSessionStore((s) => s.countFromMs);
+  const detectionWindowMs = useSessionStore((s) => s.detectionWindowMs);
   const yellowRemainingSeconds = useSessionStore((s) => s.settings.yellowRemainingSeconds);
   const goNext = useSessionStore((s) => s.goNext);
   const goPrevious = useSessionStore((s) => s.goPrevious);
@@ -84,16 +85,17 @@ export default function SessionScreen({ title, questions, listening, test, recor
     onProgressRef.current?.(questions.map((_, i) => stopwatch.elapsedMs(now, i)), finished);
   }, [stopwatch, questions, position, finished]);
 
-  // Refresh the shown time, rounded to 0.1 s so the screen does not redraw every frame
+  // Refresh the shown time, rounded to 0.1 s so the screen does not redraw every frame.
+  // It is shown as late as detection answers (half its window), so it never has to go back.
   React.useEffect(() => {
     let frame = 0;
     const tick = () => {
-      setElapsedMs(Math.floor(stopwatch.elapsedMs(performance.now()) / 100) * 100);
+      setElapsedMs(Math.floor(stopwatch.shownMs(performance.now(), detectionWindowMs / 2) / 100) * 100);
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [stopwatch]);
+  }, [stopwatch, detectionWindowMs]);
 
   const resetQuestion = React.useCallback(() => stopwatch.resetCurrent(performance.now()), [stopwatch]);
 

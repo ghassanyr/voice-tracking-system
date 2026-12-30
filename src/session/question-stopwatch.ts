@@ -70,6 +70,15 @@ export class QuestionStopwatch {
     return saved + live;
   }
 
+  /**
+   * The time to show on screen for the current question. It is `lagMs` behind, as late as detection
+   * answers, so a stop that detection reports late never makes the shown time go back.
+   */
+  shownMs(now: number, lagMs: number): number {
+    const saved = this.savedMs.get(this.index) ?? 0;
+    return this.runningSince === null ? saved : saved + Math.max(0, now - lagMs - this.runningSince);
+  }
+
   private stop(at: number): void {
     if (this.runningSince === null) return;
     const end = Math.max(at, this.runningSince);
