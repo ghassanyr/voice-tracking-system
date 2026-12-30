@@ -31,7 +31,7 @@ const PROMPT: Record<Check['step'], string> = {
   idle: 'Önce sunucu konuşacak, sonra konuk.',
   starting: 'Başlatılıyor…',
   host: 'Sunucu konuşsun, konuk sussun.',
-  'host-done': 'Sunucu tamam. Sıra konukta.',
+  'host-done': 'Sunucu tamam. Sunucu sussun, sustuktan sonra "Konuğu dinle"ye basın.',
   guest: 'Konuk konuşsun, sunucu sussun.',
 };
 
@@ -49,7 +49,10 @@ export function describeSetup(result: SetupResult): string {
     case 'one-channel':
       return 'Tek kanal var, iki ses karışık geliyor.';
     case 'silent-side':
-      return `${result.side === 'left' ? 'Sol' : 'Sağ'} kanalda ses yok. İki mikrofon varsa ikisinin de açık olduğunu kontrol edip yeniden deneyin.`;
+      return (
+        `${result.side === 'left' ? 'Sol' : 'Sağ'} kanalda ses yok, yöntem seçilmedi. İki mikrofon varsa ikisinin de açık ` +
+        'olduğunu kontrol edip yeniden deneyin. Tek mikrofon kullanıyorsanız ses girişi olarak "Tek cihaz, tek kanal" seçin.'
+      );
     case 'unclear':
       return 'Ses düzeni anlaşılamadı. Sırayla konuşup yeniden deneyin veya yöntemi kendiniz seçin.';
   }

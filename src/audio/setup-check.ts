@@ -14,7 +14,10 @@ export type SetupResult =
   /** Two channels, and both voices are on both of them */
   | { layout: 'same-sound' }
   | { layout: 'one-channel' }
-  /** Two channels, and one of them carries no voice. A microphone that is off looks like this too. */
+  /**
+   * Two channels, and one of them carries no voice. Most likely a microphone is off, so no strategy is
+   * chosen: the user checks the microphones and tries again, or chooses the input by hand.
+   */
   | { layout: 'silent-side'; side: Side }
   /** No speech from one of them, or the two people do not fit any of the above */
   | { layout: 'unclear' };
@@ -24,7 +27,7 @@ export const STRATEGY_FOR_LAYOUT: Record<SetupResult['layout'], AppSettings['str
   separate: 'channel',
   'same-sound': 'voice',
   'one-channel': 'voice',
-  'silent-side': 'voice',
+  'silent-side': null,
   unclear: null,
 };
 
