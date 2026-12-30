@@ -16,25 +16,40 @@ export class QuestionStopwatch {
 
   /**
    * Bring the stopwatch in line with the screen.
+   * @param openedAt When this question opened. A little before `now` when it opened on its own and
+   *                 detection answers late. Speech since then counts for this question.
    * @param speaking Detection says the guest is speaking
    * @param blocked Paused, or the closing screen is showing
    * @param startHint When the guest really started speaking, as reported by detection.
    *                  Used to backdate the start, but never further back than `floor`.
+   * @param endHint When the guest stopped speaking, as reported by detection. A little before `now`
+   *                for a strategy that answers late.
    */
-  update(index: number, speaking: boolean, blocked: boolean, startHint: number | null, now: number): void {
+  update(
+    index: number,
+    openedAt: number,
+    speaking: boolean,
+    blocked: boolean,
+    startHint: number | null,
+    endHint: number | null,
+    now: number
+  ): void {
     if (this.floor === null) this.floor = now;
 
     if (index !== this.index) {
       this.stop(now);
       this.index = index;
-      this.floor = now;
+      // Never before the last stop, so no speech counts for two questions
+      this.floor = Math.max(this.floor, Math.min(openedAt, now));
     }
 
     if (this.blocked && !blocked) this.floor = now;
     this.blocked = blocked;
 
-    if (!speaking || blocked) {
+    if (blocked) {
       this.stop(now);
+    } else if (!speaking) {
+      this.stop(Math.min(endHint ?? now, now));
     } else if (this.runningSince === null) {
       const usable = startHint !== null && startHint <= now;
       this.runningSince = usable ? Math.max(startHint, this.floor) : now;
@@ -55,10 +70,20 @@ export class QuestionStopwatch {
     return saved + live;
   }
 
-  private stop(now: number): void {
+  /**
+   * The time to show on screen for the current question. It is `lagMs` behind, as late as detection
+   * answers, so a stop that detection reports late never makes the shown time go back.
+   */
+  shownMs(now: number, lagMs: number): number {
+    const saved = this.savedMs.get(this.index) ?? 0;
+    return this.runningSince === null ? saved : saved + Math.max(0, now - lagMs - this.runningSince);
+  }
+
+  private stop(at: number): void {
     if (this.runningSince === null) return;
-    this.savedMs.set(this.index, this.elapsedMs(now));
+    const end = Math.max(at, this.runningSince);
+    this.savedMs.set(this.index, this.elapsedMs(end));
     this.runningSince = null;
-    this.floor = now;
+    this.floor = end;
   }
 }

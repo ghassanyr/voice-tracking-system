@@ -20,6 +20,29 @@ export interface DetectionSettings {
   bleedRatio: number;
   /** Seconds. An unconfirmed sound that stops for longer than this is forgotten */
   maxSpeechGapSeconds: number;
+  /** Seconds of speech the voice strategy learns each person's voice from */
+  voiceSampleSeconds: number;
+  /** Seconds of sound the voice strategy looks at for each decision. The decision comes half of this late. */
+  voiceWindowSeconds: number;
+  /** Voice strategy: less speech than this (seconds) around a block is a click or a cough, not someone talking */
+  voiceMinSpeechSeconds: number;
+  /**
+   * Voice strategy: the pitch only counts when the two samples differ by more than this many normal
+   * variations. For voices of a similar height it made the result worse: people change their pitch more
+   * than they differ.
+   */
+  voicePitchDifference: number;
+  /** How sure pitchy must be (0 to 1) that a block has a pitch. Below it the block has no clear pitch. */
+  voicePitchClarity: number;
+  /** The range of a speaking voice in Hz. A pitch outside it is a measuring mistake or not a voice. */
+  voicePitchMinHz: number;
+  voicePitchMaxHz: number;
+  /** Seconds of speech a voice sample needs at least. With less, the spread is a guess. */
+  voiceMinSampleSeconds: number;
+  /** Seconds of speech with a clear pitch a voice sample needs, to learn the pitch */
+  voiceMinPitchSeconds: number;
+  /** Semitones. A very even sample must not make every small change of pitch count as another person. */
+  voiceMinPitchSpread: number;
 }
 
 /**
@@ -27,6 +50,24 @@ export interface DetectionSettings {
  */
 export type DetectedState = 'host' | 'guest' | 'silence';
 export type ChannelLevels = [number, number]; // [hostLevel, guestLevel], 0 to 1
+
+/** What a short block of one mixed channel sounds like. Used to tell two voices apart. */
+export interface VoiceValues {
+  /** How high the voice is, in Hz. null when the block has no clear pitch. */
+  pitchHz: number | null;
+  /** Spectral values (MFCCs) that describe the character of the voice. null for a silent block. */
+  mfcc: number[] | null;
+}
+
+/** One short block of sound, measured before detection */
+export interface Measurement {
+  /** One mixed channel gives the same level twice */
+  levels: ChannelLevels;
+  /** Only for one mixed channel. Missing for separate channels and the test buttons. */
+  voice?: VoiceValues;
+  /** How long the block is, in seconds. Only set together with `voice`. */
+  seconds?: number;
+}
 
 /** Who is audible at this instant, before any tolerance is applied */
 export type AudibleSpeaker = 'host' | 'guest' | 'both' | 'none';
@@ -54,12 +95,14 @@ export interface DetectionResult {
    * For silence: the moment the quiet began.
    */
   stateStartTime: number;
+  /** The moment this answer is about, in seconds. A strategy that waits for later sound answers late. */
+  time: number;
   /** True while both people are audible and the current state is kept (overlap) */
   statePreserved: boolean;
 }
 
 /** The part of a result that the shared tolerance filter decides */
-export type FilterResult = Omit<DetectionResult, 'levels' | 'audible'>;
+export type FilterResult = Omit<DetectionResult, 'levels' | 'audible' | 'time'>;
 
 /**
  * Strategy interface for speaker detection
@@ -67,13 +110,19 @@ export type FilterResult = Omit<DetectionResult, 'levels' | 'audible'>;
  */
 export interface SpeakerDetectionStrategy {
   /**
-   * Process new measurements and return the detected state.
-   * @param levels [hostChannelLevel, guestChannelLevel] in 0-1 range
+   * Seconds of sound one decision looks at. The answers come half of this late, so the screen shows
+   * the stopwatch that much later and it never has to go back. 0 for a strategy that answers at once.
+   */
+  readonly windowSeconds: number;
+
+  /**
+   * Process a new measurement and return the detected state.
+   * @param measurement The levels and, for one mixed channel, the voice values
    * @param tolerances Start and end tolerance in seconds
    * @param now Current time in seconds, from a steadily increasing clock (performance.now() / 1000)
    * @returns DetectionResult with the current state and metadata
    */
-  detect(levels: ChannelLevels, tolerances: Tolerances, now: number): DetectionResult;
+  detect(measurement: Measurement, tolerances: Tolerances, now: number): DetectionResult;
 
   /** Forget everything and go back to silence, for example when the input stops. */
   reset(): void;
@@ -164,12 +213,27 @@ export class ToleranceFilter {
 export type ChannelSettings = Pick<DetectionSettings, 'ambientNoiseFloor' | 'bleedRatio'>;
 
 /**
- * Channel-based detection strategy.
- * Each person has their own channel: a channel above the room noise floor means that person is audible.
- * Each mic also picks up the other person, so when both are above the floor the levels are compared.
+ * Who is audible when each person has their own level.
+ * A level above the room noise floor means that person is audible. Each mic also picks up the other
+ * person, so when both are above the floor the levels are compared.
+ */
+export function audibleFromLevels([hostLevel, guestLevel]: ChannelLevels, settings: ChannelSettings): AudibleSpeaker {
+  let hostActive = hostLevel > settings.ambientNoiseFloor;
+  let guestActive = guestLevel > settings.ambientNoiseFloor;
+
+  if (hostActive && guestActive) {
+    if (hostLevel >= guestLevel * settings.bleedRatio) guestActive = false;
+    else if (guestLevel >= hostLevel * settings.bleedRatio) hostActive = false;
+  }
+  return hostActive && guestActive ? 'both' : hostActive ? 'host' : guestActive ? 'guest' : 'none';
+}
+
+/**
+ * Channel-based detection strategy, for a separate channel per person (see audibleFromLevels).
  * The start and stop waits come from the shared ToleranceFilter.
  */
 export class ChannelBasedDetection implements SpeakerDetectionStrategy {
+  readonly windowSeconds = 0;
   private settings: ChannelSettings;
   private filter = new ToleranceFilter();
 
@@ -177,30 +241,12 @@ export class ChannelBasedDetection implements SpeakerDetectionStrategy {
     this.settings = settings;
   }
 
-  detect(levels: ChannelLevels, tolerances: Tolerances, now: number): DetectionResult {
-    const [hostLevel, guestLevel] = levels;
-    let hostActive = hostLevel > this.settings.ambientNoiseFloor;
-    let guestActive = guestLevel > this.settings.ambientNoiseFloor;
-
-    if (hostActive && guestActive) {
-      if (hostLevel >= guestLevel * this.settings.bleedRatio) guestActive = false;
-      else if (guestLevel >= hostLevel * this.settings.bleedRatio) hostActive = false;
-    }
-
-    const audible: AudibleSpeaker =
-      hostActive && guestActive ? 'both' : hostActive ? 'host' : guestActive ? 'guest' : 'none';
-
-    return { ...this.filter.update(audible, tolerances, now), levels, audible };
+  detect({ levels }: Measurement, tolerances: Tolerances, now: number): DetectionResult {
+    const audible = audibleFromLevels(levels, this.settings);
+    return { ...this.filter.update(audible, tolerances, now), levels, audible, time: now };
   }
 
   reset(): void {
     this.filter.reset();
   }
-}
-
-/**
- * Factory function to create a detection strategy from settings.
- */
-export function createDetectionStrategy(settings: ChannelSettings): SpeakerDetectionStrategy {
-  return new ChannelBasedDetection(settings);
 }

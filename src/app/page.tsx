@@ -9,6 +9,7 @@ import SessionScreen, { type TestSpeaker } from '@/components/SessionScreen';
 import FileTestControls from '@/components/FileTestControls';
 import SettingsButton from '@/components/SettingsButton';
 import SpeakerBoxes from '@/components/SpeakerBoxes';
+import VoiceSamples from '@/components/VoiceSamples';
 import { PodcastRecorder, type RecordingStatus } from '@/recording/podcast-recorder';
 
 // Browser only: the setup screen reads its saved draft from localStorage on first render
@@ -39,6 +40,8 @@ export default function Home() {
 
   // Session: setup screen first, then the session screen
   const [view, setView] = React.useState<'setup' | 'session'>('setup');
+  /** The voice sample page covers the setup page, which stays as it is underneath */
+  const [samplesOpen, setSamplesOpen] = React.useState(false);
   const [podcast, setPodcast] = React.useState<{ title: string; questions: Question[] } | null>(null);
 
   // Session recording: audio and guest times go into the podcast's folder
@@ -47,14 +50,18 @@ export default function Home() {
   React.useEffect(() => () => recorderRef.current?.stop(), []);
 
   const { tracking, testMode, startTest, stopTest, canStart, isBusy, microphones } = input;
-  const fileTest = { file: input.file, onPick: input.pickFile, onRestart: input.playFile, onStop: input.stopFile };
+  const mixed = input.inputMode === 'mixed';
+  const fileTest = { file: input.file, mixed, onPick: input.pickFile, onRestart: input.playFile, onStop: input.stopFile };
 
   // Is anything feeding detection for this person: their mic, a test file or a test button
   const isListening = (role: Role) =>
     testMode !== 'none' ||
     input.file.active ||
-    (tracking && input.status[input.inputMode === 'one-device' ? 'device' : role].state === 'active');
+    (tracking && input.status[input.inputMode === 'two-mics' ? role : 'device'].state === 'active');
   const listening = { host: isListening('host'), guest: isListening('guest') };
+
+  // Mixed sound can only be told apart with a voice sample of both people
+  const samplesMissing = mixed && (!input.samples.host || !input.samples.guest || !!input.sampleProgress);
 
   // ---------- UI helpers ----------
   const renderMicSelect = (slot: Slot) => {
@@ -93,9 +100,41 @@ export default function Home() {
     );
   };
 
+  // Used on the setup page and on the voice sample page
+  const micTools = (
+    <div className="flex flex-wrap items-center gap-2 text-sm">
+      <button type="button" onClick={input.detectMicrophones} className={smallBtnCls}>Mikrofonları bul</button>
+      <button type="button" onClick={input.enumerateDevices} className={smallBtnCls}>Yenile</button>
+      <span className="text-zinc-500 dark:text-zinc-400">Bulunan mikrofon: {microphones.length}</span>
+    </div>
+  );
+  const listenButton = (
+    <button
+      type="button"
+      onClick={() => (tracking ? input.stopTracking() : input.startTracking())}
+      className={`self-center rounded-md px-6 py-2 font-medium text-white disabled:cursor-not-allowed disabled:opacity-50 ${
+        tracking ? 'bg-red-600 hover:bg-red-700' : 'bg-green-600 hover:bg-green-700'
+      }`}
+      disabled={tracking ? false : !canStart || isBusy}
+    >
+      {tracking ? 'Dinlemeyi durdur' : 'Dinlemeyi başlat'}
+    </button>
+  );
+  const noiseControls = (
+    <div className="flex flex-col items-center gap-1 text-sm">
+      <button type="button" onClick={input.measureNoise} disabled={!input.canMeasureNoise} className={smallBtnCls}>
+        Ortam gürültüsünü ölç
+      </button>
+      {input.noise.state === 'measuring' && <span>Ölçülüyor, sessiz olun…</span>}
+      {input.noise.state === 'done' && <span>Kaydedildi. Gürültü eşiği: %{((input.noise.floor ?? 0) * 100).toFixed(1)}</span>}
+      {input.noise.state === 'error' && <span className="text-red-500">Ölçüm kaydedilemedi.</span>}
+      {!tracking && <span className="text-xs text-zinc-500">Ölçüm için dinlemeyi başlatın.</span>}
+    </div>
+  );
+
   // ---------- Session ----------
   const startSession = (title: string, questions: Question[]) => {
-    useSessionStore.getState().startSession();
+    useSessionStore.getState().startSession(questions.length);
     // The session needs the chosen mics, so start listening if that was not done by hand.
     // A test file that is still playing is left alone.
     if (!tracking && !input.file.playing && canStart) input.startTracking();
@@ -105,7 +144,7 @@ export default function Home() {
     recorderRef.current?.stop();
     const recorder = new PodcastRecorder(setRecording);
     recorderRef.current = recorder;
-    recorder.start({ title, questions }, input.getRecordingStream);
+    recorder.start({ title, questions, mixed }, input.getRecordingStream);
   };
 
   const onProgress = React.useCallback((guestMs: number[], finished: boolean) => {
@@ -121,7 +160,7 @@ export default function Home() {
       (Object.keys(SESSION_TEST_MODES) as TestSpeaker[]).find((s) => SESSION_TEST_MODES[s] === testMode) ?? null;
     return (
       <>
-        <SettingsButton />
+        <SettingsButton inSession />
         <SessionScreen
           title={podcast.title}
           questions={podcast.questions}
@@ -138,106 +177,137 @@ export default function Home() {
     );
   }
 
+  const showSamples = mixed && samplesOpen;
   return (
-    <main className="flex flex-1 flex-col items-center gap-6 p-8 text-zinc-700 dark:text-zinc-300">
-      <SettingsButton />
-      <header className="text-center">
-        <h1 className="text-4xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">Voice Tracking System</h1>
-        <p className="mt-1 text-lg text-zinc-600 dark:text-zinc-400">Podcast konukları için süre takibi</p>
-      </header>
-
-      <div className={cardCls}>
-        <SetupScreen onStart={startSession} />
-      </div>
-
-      <section className={`${cardCls} flex flex-col gap-4`}>
-        <h2 className="text-2xl font-semibold text-zinc-900 dark:text-zinc-100">Mikrofonlar</h2>
-
-        {/* How host and guest arrive */}
-        <fieldset className="flex flex-wrap items-center gap-4 text-sm">
-          <legend className="sr-only">Ses girişi</legend>
-          <span>Ses girişi:</span>
-          {(
-            [
-              ['two-mics', 'İki mikrofon'],
-              ['one-device', 'Tek cihaz, iki kanal'],
-            ] as const
-          ).map(([mode, label]) => (
-            <label key={mode} className="flex items-center gap-1">
-              <input type="radio" name="input-mode" checked={input.inputMode === mode} onChange={() => input.setInputMode(mode)} />
-              {label}
-            </label>
-          ))}
-        </fieldset>
-
-        <div className="flex flex-wrap items-center gap-2 text-sm">
-          <button type="button" onClick={input.detectMicrophones} className={smallBtnCls}>Mikrofonları bul</button>
-          <button type="button" onClick={input.enumerateDevices} className={smallBtnCls}>Yenile</button>
-          <span className="text-zinc-500 dark:text-zinc-400">Bulunan mikrofon: {microphones.length}</span>
-        </div>
-
-        {input.inputMode === 'two-mics' ? (
-          <div className="flex flex-wrap gap-4">
-            {renderMicSelect('host')}
-            {renderMicSelect('guest')}
-          </div>
-        ) : (
-          <div className="flex flex-col gap-2">
-            {renderMicSelect('device')}
-            <div className="flex flex-wrap items-center gap-2 text-sm">
-              <span>{input.swapped ? 'Sunucu: sağ kanal, konuk: sol kanal' : 'Sunucu: sol kanal, konuk: sağ kanal'}</span>
-              <button type="button" onClick={input.swapChannels} className={smallBtnCls}>Kanalları değiştir</button>
-            </div>
-          </div>
-        )}
-        {input.sameMic && (
-          <div className="text-sm text-amber-600 dark:text-amber-400">Sunucu ve konuk için farklı mikrofon seçin.</div>
-        )}
-
-        <button
-          type="button"
-          onClick={() => (tracking ? input.stopTracking() : input.startTracking())}
-          className={`self-center rounded-md px-6 py-2 font-medium text-white disabled:cursor-not-allowed disabled:opacity-50 ${
-            tracking ? 'bg-red-600 hover:bg-red-700' : 'bg-green-600 hover:bg-green-700'
-          }`}
-          disabled={tracking ? false : !canStart || isBusy}
+    <>
+      {showSamples && (
+        <VoiceSamples
+          samples={input.samples}
+          progress={input.sampleProgress}
+          error={input.sampleError}
+          canRecord={input.canStart && !input.isBusy && input.noise.state !== 'measuring'}
+          onRecord={input.recordSample}
+          onPickFile={input.takeSampleFromFile}
+          onCancel={input.cancelSample}
+          onClose={() => {
+            input.cancelSample();
+            setSamplesOpen(false);
+          }}
         >
-          {tracking ? 'Dinlemeyi durdur' : 'Dinlemeyi başlat'}
-        </button>
+          {micTools}
+          {renderMicSelect('device')}
+          {listenButton}
+          {noiseControls}
+        </VoiceSamples>
+      )}
+      <main
+        className={`flex-1 flex-col items-center gap-6 p-8 pb-40 text-zinc-700 dark:text-zinc-300 ${showSamples ? 'hidden' : 'flex'}`}
+      >
+        <SettingsButton />
+        <header className="text-center">
+          <h1 className="text-4xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">Voice Tracking System</h1>
+          <p className="mt-1 text-lg text-zinc-600 dark:text-zinc-400">Podcast konukları için süre takibi</p>
+        </header>
 
-        <SpeakerBoxes listening={listening} />
-        <p className="text-center text-xs text-zinc-500 dark:text-zinc-400">
-          Kutu boyanınca mikrofon ses duyuyor. Kalın çerçeve: konuşma onaylandı, kronometre buna göre çalışır.
-        </p>
-
-        <div className="flex flex-col items-center gap-1 text-sm">
-          <button type="button" onClick={input.measureNoise} disabled={!input.canMeasureNoise} className={smallBtnCls}>
-            Ortam gürültüsünü ölç
-          </button>
-          {input.noise.state === 'measuring' && <span>Ölçülüyor, sessiz olun…</span>}
-          {input.noise.state === 'done' && <span>Kaydedildi. Gürültü eşiği: %{((input.noise.floor ?? 0) * 100).toFixed(1)}</span>}
-          {input.noise.state === 'error' && <span className="text-red-500">Ölçüm kaydedilemedi.</span>}
-          {!tracking && <span className="text-xs text-zinc-500">Ölçüm için dinlemeyi başlatın.</span>}
+        <div className={cardCls}>
+          <SetupScreen
+            onStart={startSession}
+            blocked={
+              samplesMissing
+                ? 'Ses tabanlı yöntem için "Ses örnekleri" bölümünde sunucunun ve konuğun ses örneği gerekli.'
+                : undefined
+            }
+          />
         </div>
-      </section>
 
-      <details className={cardCls}>
-        <summary className="cursor-pointer font-medium">Test araçları</summary>
-        <div className="mt-4 flex flex-col items-center gap-4">
-          <div className="flex flex-wrap justify-center gap-2">
-            <button type="button" onClick={() => startTest('host')} disabled={testMode === 'host'} className={smallBtnCls}>
-              Sunucu konuşsun (5 sn)
-            </button>
-            <button type="button" onClick={() => startTest('guest')} disabled={testMode === 'guest'} className={smallBtnCls}>
-              Konuk konuşsun (5 sn)
-            </button>
-            <button type="button" onClick={stopTest} disabled={testMode === 'none'} className={smallBtnCls}>
-              Testi durdur
-            </button>
+        <section className={`${cardCls} flex flex-col gap-4`}>
+          <h2 className="text-2xl font-semibold text-zinc-900 dark:text-zinc-100">Mikrofonlar</h2>
+
+          {/* How host and guest arrive */}
+          <fieldset className="flex flex-wrap items-center gap-4 text-sm">
+            <legend className="sr-only">Ses girişi</legend>
+            <span>Ses girişi:</span>
+            {(
+              [
+                ['two-mics', 'İki mikrofon'],
+                ['one-device', 'Tek cihaz, iki kanal'],
+                ['mixed', 'Tek cihaz, tek kanal'],
+              ] as const
+            ).map(([mode, label]) => (
+              <label key={mode} className="flex items-center gap-1">
+                <input type="radio" name="input-mode" checked={input.inputMode === mode} onChange={() => input.setInputMode(mode)} />
+                {label}
+              </label>
+            ))}
+            {input.inputModeError && <span className="text-red-500">Seçim kaydedilemedi.</span>}
+          </fieldset>
+
+          {micTools}
+
+          {input.inputMode === 'two-mics' ? (
+            <div className="flex flex-wrap gap-4">
+              {renderMicSelect('host')}
+              {renderMicSelect('guest')}
+            </div>
+          ) : (
+            <div className="flex flex-col gap-2">
+              {renderMicSelect('device')}
+              {input.inputMode === 'one-device' && (
+                <div className="flex flex-wrap items-center gap-2 text-sm">
+                  <span>{input.swapped ? 'Sunucu: sağ kanal, konuk: sol kanal' : 'Sunucu: sol kanal, konuk: sağ kanal'}</span>
+                  <button type="button" onClick={input.swapChannels} className={smallBtnCls}>Kanalları değiştir</button>
+                </div>
+              )}
+            </div>
+          )}
+          {input.sameMic && (
+            <div className="text-sm text-amber-600 dark:text-amber-400">Sunucu ve konuk için farklı mikrofon seçin.</div>
+          )}
+
+          {listenButton}
+
+          <SpeakerBoxes listening={listening} />
+          <p className="text-center text-xs text-zinc-500 dark:text-zinc-400">
+            {samplesMissing
+              ? 'Kimin konuştuğu, iki ses örneği de alınınca burada görünür.'
+              : 'Kutu boyanınca mikrofon ses duyuyor. Kalın çerçeve: konuşma onaylandı, kronometre buna göre çalışır.'}
+          </p>
+
+          {noiseControls}
+        </section>
+
+        {mixed && (
+          <section className={`${cardCls} flex flex-col gap-3`}>
+            <h2 className="text-2xl font-semibold text-zinc-900 dark:text-zinc-100">Ses örnekleri</h2>
+            <p className="text-sm">
+              Sunucu ile konuk ses örnekleriyle ayırt edilir. İkisi de mikrofona aynı kısa metni okur.
+            </p>
+            <div className="flex flex-wrap items-center gap-4 text-sm">
+              <span>Sunucu: {input.samples.host ? 'hazır' : 'örnek yok'}</span>
+              <span>Konuk: {input.samples.guest ? 'hazır' : 'örnek yok'}</span>
+              <button type="button" onClick={() => setSamplesOpen(true)} className={smallBtnCls}>Ses örneklerini al</button>
+            </div>
+          </section>
+        )}
+
+        <details className={cardCls}>
+          <summary className="cursor-pointer font-medium">Test araçları</summary>
+          <div className="mt-4 flex flex-col items-center gap-4">
+            <div className="flex flex-wrap justify-center gap-2">
+              <button type="button" onClick={() => startTest('host')} disabled={testMode === 'host'} className={smallBtnCls}>
+                Sunucu konuşsun (5 sn)
+              </button>
+              <button type="button" onClick={() => startTest('guest')} disabled={testMode === 'guest'} className={smallBtnCls}>
+                Konuk konuşsun (5 sn)
+              </button>
+              <button type="button" onClick={stopTest} disabled={testMode === 'none'} className={smallBtnCls}>
+                Testi durdur
+              </button>
+            </div>
+            <FileTestControls {...fileTest} />
           </div>
-          <FileTestControls {...fileTest} />
-        </div>
-      </details>
-    </main>
+        </details>
+      </main>
+    </>
   );
 }

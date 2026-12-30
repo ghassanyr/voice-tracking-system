@@ -9,6 +9,10 @@ import type { DetectionSettings } from '@/audio/detection';
 export interface AppSettings extends DetectionSettings {
   /** The timer turns yellow when this many seconds or fewer remain before the target, and red after it. */
   yellowRemainingSeconds: number;
+  /** Move to the next question on its own when the host talks for a while after the guest's answer */
+  autoAdvance: 'on' | 'off';
+  /** How long the host must talk for that, in seconds. Never shorter than the start wait. */
+  autoAdvanceSeconds: number;
   /** How long the room-noise measurement listens, in seconds */
   noiseMeasureSeconds: number;
   /** The noise floor is set to the measured room noise times this */
@@ -23,7 +27,19 @@ export const DEFAULT_SETTINGS: AppSettings = {
   ambientNoiseFloor: 0.01,
   bleedRatio: 3,
   maxSpeechGapSeconds: 0.5,
+  voiceSampleSeconds: 60,
+  voiceWindowSeconds: 3,
+  voiceMinSpeechSeconds: 0.25,
+  voicePitchDifference: 1.5,
+  voicePitchClarity: 0.9,
+  voicePitchMinHz: 60,
+  voicePitchMaxHz: 400,
+  voiceMinSampleSeconds: 5,
+  voiceMinPitchSeconds: 1,
+  voiceMinPitchSpread: 1,
   yellowRemainingSeconds: 30,
+  autoAdvance: 'off',
+  autoAdvanceSeconds: 3,
   noiseMeasureSeconds: 3,
   noiseFloorMultiplier: 3,
 };

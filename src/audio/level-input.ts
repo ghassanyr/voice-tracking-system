@@ -2,6 +2,8 @@
  * Connects an audio source (a microphone or a decoded file) to a level worklet.
  * Microphones and test files go through the same worklets, so a file exercises the real path.
  */
+import type { Measurement } from '@/audio/detection';
+import { measureVoice, type PitchSettings } from '@/audio/voice-values';
 
 export interface LevelInput {
   disconnect: () => void;
@@ -12,14 +14,21 @@ export interface ChannelLevelInput extends LevelInput {
   setChannels: (hostChannel: number, guestChannel: number) => void;
 }
 
-const loaded = new WeakMap<AudioContext, Promise<unknown>>();
+/**
+ * Samples per measured block of mixed sound: about 43 ms at 48 kHz, like the other worklets.
+ * Not a setting: pitchy and Meyda need a power of 2.
+ */
+const MIXED_BLOCK_SIZE = 2048;
 
-export async function loadLevelWorklets(ctx: AudioContext): Promise<void> {
+const loaded = new WeakMap<BaseAudioContext, Promise<unknown>>();
+
+export async function loadLevelWorklets(ctx: BaseAudioContext): Promise<void> {
   let loading = loaded.get(ctx);
   if (!loading) {
     loading = Promise.all([
       ctx.audioWorklet.addModule('/level-worklet.js'),
       ctx.audioWorklet.addModule('/channel-level-worklet.js'),
+      ctx.audioWorklet.addModule('/mixed-level-worklet.js'),
     ]);
     loaded.set(ctx, loading);
     loading.catch(() => loaded.delete(ctx)); // a failed load can be tried again
@@ -27,7 +36,7 @@ export async function loadLevelWorklets(ctx: AudioContext): Promise<void> {
   await loading;
 }
 
-function wire(ctx: AudioContext, source: AudioNode, node: AudioWorkletNode): LevelInput {
+function wire(ctx: BaseAudioContext, source: AudioNode, node: AudioWorkletNode): LevelInput {
   // Muted gain: the node has to reach the output to be processed, but must not be heard
   const mute = ctx.createGain();
   mute.gain.value = 0;
@@ -91,4 +100,64 @@ export function connectChannelLevels(
     ...wire(ctx, source, node),
     setChannels: (hostChannel, guestChannel) => node.port.postMessage({ hostChannel, guestChannel }),
   };
+}
+
+/** One source with both voices on the same channel. More channels are mixed into one. */
+export function connectMixedLevel(
+  ctx: BaseAudioContext,
+  source: AudioNode,
+  sensitivity: number,
+  pitch: PitchSettings,
+  onMeasurement: (measurement: Measurement, blockSeconds: number) => void
+): LevelInput {
+  const node = new AudioWorkletNode(ctx, 'mixed-level-worklet', {
+    numberOfInputs: 1,
+    numberOfOutputs: 1,
+    outputChannelCount: [1],
+    channelCount: 1,
+    channelCountMode: 'explicit',
+    channelInterpretation: 'speakers', // two channels become their average
+    processorOptions: { sensitivity, blockSize: MIXED_BLOCK_SIZE },
+  });
+  node.port.onmessage = (e: MessageEvent<{ level: number; samples: Float32Array }>) => {
+    const { level, samples } = e.data;
+    const seconds = samples.length / ctx.sampleRate;
+    const measurement: Measurement = {
+      levels: [level, level],
+      voice: measureVoice(samples, ctx.sampleRate, pitch),
+      seconds,
+    };
+    onMeasurement(measurement, seconds);
+  };
+  return wire(ctx, source, node);
+}
+
+/**
+ * Measures a decoded file at once, without playing it, through the same worklet as a live device.
+ * Ends at the end of the file, or as soon as onMeasurement returns false.
+ */
+export async function measureMixedFile(
+  buffer: AudioBuffer,
+  sensitivity: number,
+  pitch: PitchSettings,
+  onMeasurement: (measurement: Measurement, blockSeconds: number) => boolean
+): Promise<void> {
+  let blocksLeft = Math.floor(buffer.length / MIXED_BLOCK_SIZE);
+  if (blocksLeft === 0) return;
+
+  const ctx = new OfflineAudioContext(1, buffer.length, buffer.sampleRate);
+  await loadLevelWorklets(ctx);
+  const source = ctx.createBufferSource();
+  source.buffer = buffer;
+  await new Promise<void>((resolve, reject) => {
+    // The blocks can still be on their way when the rendering is done, so they are counted
+    const input = connectMixedLevel(ctx, source, sensitivity, pitch, (measurement, blockSeconds) => {
+      blocksLeft -= 1;
+      if (onMeasurement(measurement, blockSeconds) && blocksLeft > 0) return;
+      input.disconnect();
+      resolve();
+    });
+    source.start();
+    ctx.startRendering().catch(reject);
+  });
 }

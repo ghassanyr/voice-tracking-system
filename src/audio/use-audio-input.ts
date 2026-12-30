@@ -3,23 +3,27 @@
  * Only one of them runs at a time: starting one stops the others and resets detection.
  */
 import React from 'react';
-import { createDetectionStrategy } from '@/audio/detection';
+import { createDetectionStrategy } from '@/audio/create-strategy';
+import type { VoiceValues } from '@/audio/detection';
 import {
   connectChannelLevels,
   connectMicLevel,
+  connectMixedLevel,
   loadLevelWorklets,
   type ChannelLevelInput,
   type LevelInput,
 } from '@/audio/level-input';
 import { type TestSignal, getTestSignalLevels } from '@/audio/test-audio-engine';
+import { useVoiceSamples } from '@/audio/use-voice-samples';
 import { useSessionStore } from '@/session/store';
 import { saveSettings } from '@/settings/save-settings';
 import { DEFAULT_SETTINGS } from '@/settings/settings';
 
 export type Role = 'host' | 'guest';
-/** A microphone selection: one per person, or one device that carries both on two channels */
+/** A microphone selection: one per person, or one device that carries both */
 export type Slot = Role | 'device';
-export type InputMode = 'two-mics' | 'one-device';
+/** Two microphones, one device with a channel per person, or one device with both voices mixed */
+export type InputMode = 'two-mics' | 'one-device' | 'mixed';
 // 'host' and 'guest' play 5 seconds. The '-hold' modes last until another test is chosen (session screen test row).
 export type TestMode = 'none' | 'host' | 'guest' | 'host-hold' | 'guest-hold' | 'silence-hold';
 export type Mic = { deviceId: string; label: string };
@@ -35,6 +39,7 @@ export type NoiseState = { state: 'idle' | 'measuring' | 'done' | 'error'; floor
 
 const SLOTS: Slot[] = ['host', 'guest', 'device'];
 const IDLE: MicStatus = { state: 'idle' };
+const NO_FILE: FileState = { name: null, active: false, playing: false, error: null };
 
 const TEST_SIGNALS: Record<Exclude<TestMode, 'none'>, TestSignal[]> = {
   host: [{ hostLevel: 0.8, guestLevel: 0.0, duration: 5, startTime: 0 }],
@@ -44,15 +49,15 @@ const TEST_SIGNALS: Record<Exclude<TestMode, 'none'>, TestSignal[]> = {
   'silence-hold': [],
 };
 
-const MONO_DEVICE_ERROR = 'Bu cihaz tek kanal veriyor. Tek kanallı karışık ses henüz desteklenmiyor.';
-const MONO_FILE_ERROR = 'Bu dosya tek kanallı. Tek kanallı karışık ses henüz desteklenmiyor.';
+const MONO_DEVICE_ERROR = 'Bu cihaz tek kanal veriyor. Ses girişi olarak "Tek cihaz, tek kanal" seçin.';
+const MONO_FILE_ERROR = 'Bu dosya tek kanallı. Kurulumda ses girişi olarak "Tek cihaz, tek kanal" seçin.';
 
 /** Never let the browser process the audio: it distorts the level comparison */
 const NO_PROCESSING = { echoCancellation: false, autoGainControl: false, noiseSuppression: false };
 
 /** Joins an input to the recording: see connectRecording */
 type RecordLink = { disconnect: () => void; setChannels?: (hostChannel: number, guestChannel: number) => void };
-/** Everything the session recording hears: host on the left channel, guest on the right */
+/** Everything the session recording hears: host on the left channel, guest on the right, or both mixed */
 type RecordBus = {
   ctx: AudioContext;
   merger: ChannelMergerNode;
@@ -67,26 +72,50 @@ function rootMeanSquare(values: number[]): number {
 }
 
 export function useAudioInput() {
+  const voiceSamples = useVoiceSamples();
+  const host = voiceSamples.samples.host?.profile;
+  const guest = voiceSamples.samples.guest?.profile;
+
   // Detection is rebuilt only when what it is built from changes, not on every saved setting
+  const strategyName = useSessionStore((s) => s.settings.strategy);
   const ambientNoiseFloor = useSessionStore((s) => s.settings.ambientNoiseFloor);
   const bleedRatio = useSessionStore((s) => s.settings.bleedRatio);
+  const voiceWindowSeconds = useSessionStore((s) => s.settings.voiceWindowSeconds);
+  const voiceMinSpeechSeconds = useSessionStore((s) => s.settings.voiceMinSpeechSeconds);
+  const voicePitchDifference = useSessionStore((s) => s.settings.voicePitchDifference);
   const strategy = React.useMemo(
-    () => createDetectionStrategy({ ambientNoiseFloor, bleedRatio }),
-    [ambientNoiseFloor, bleedRatio]
+    () =>
+      createDetectionStrategy(
+        {
+          strategy: strategyName,
+          ambientNoiseFloor,
+          bleedRatio,
+          voiceWindowSeconds,
+          voiceMinSpeechSeconds,
+          voicePitchDifference,
+        },
+        host && guest ? { host, guest } : null
+      ),
+    [strategyName, ambientNoiseFloor, bleedRatio, voiceWindowSeconds, voiceMinSpeechSeconds, voicePitchDifference, host, guest]
   );
   const strategyRef = React.useRef(strategy);
   React.useEffect(() => {
     strategyRef.current = strategy;
+    // The screen shows the stopwatch as late as the strategy answers, so it never has to go back
+    useSessionStore.getState().setDetectionWindow((strategy?.windowSeconds ?? 0) * 1000);
   }, [strategy]);
 
-  const [inputMode, setInputModeState] = React.useState<InputMode>('two-mics');
+  const [channelInputMode, setInputModeState] = React.useState<Exclude<InputMode, 'mixed'>>('two-mics');
+  // The voice strategy is for sound where both voices are mixed, the channel strategy for the others
+  const inputMode: InputMode = strategyName === 'voice' ? 'mixed' : channelInputMode;
+  const [inputModeError, setInputModeError] = React.useState(false);
   const [microphones, setMicrophones] = React.useState<Mic[]>([]);
   const [selected, setSelected] = React.useState<Record<Slot, Mic | null>>({ host: null, guest: null, device: null });
   const [status, setStatus] = React.useState<Record<Slot, MicStatus>>({ host: IDLE, guest: IDLE, device: IDLE });
   const [swapped, setSwapped] = React.useState(false);
   const [tracking, setTracking] = React.useState(false);
   const [testMode, setTestModeState] = React.useState<TestMode>('none');
-  const [file, setFile] = React.useState<FileState>({ name: null, active: false, playing: false, error: null });
+  const [file, setFile] = React.useState<FileState>(NO_FILE);
   const [noise, setNoise] = React.useState<NoiseState>({ state: 'idle' });
 
   // Refs, so audio callbacks never read stale state
@@ -103,20 +132,23 @@ export function useAudioInput() {
   const testModeRef = React.useRef<TestMode>('none');
   const levelsRef = React.useRef<Record<Role, number>>({ host: 0, guest: 0 });
   const fileBufferRef = React.useRef<AudioBuffer | null>(null);
-  const fileRef = React.useRef<{ source: AudioBufferSourceNode; input: ChannelLevelInput; record: RecordLink } | null>(null);
+  const fileRef = React.useRef<{ source: AudioBufferSourceNode; input: LevelInput; record: RecordLink } | null>(null);
   const recordBusRef = React.useRef<RecordBus | null>(null);
   const noiseRef = React.useRef<{ host: number[]; guest: number[]; timer: number } | null>(null);
+  const savingInputModeRef = React.useRef(false);
 
   // ---------- Levels and detection ----------
-  const publish = React.useCallback((hostLevel: number, guestLevel: number) => {
+  const publish = React.useCallback((hostLevel: number, guestLevel: number, voice?: VoiceValues, seconds?: number) => {
     levelsRef.current = { host: hostLevel, guest: guestLevel };
     noiseRef.current?.host.push(hostLevel);
     noiseRef.current?.guest.push(guestLevel);
 
     const { settings, setLevels, setDetection } = useSessionStore.getState();
     setLevels(hostLevel, guestLevel);
+    // Without a strategy (a voice sample is missing) nobody is ever speaking
+    if (!strategyRef.current) return setDetection('silence', 0, 'none', performance.now());
     const result = strategyRef.current.detect(
-      [hostLevel, guestLevel],
+      { levels: [hostLevel, guestLevel], voice, seconds },
       {
         start: settings.startToleranceSeconds,
         end: settings.endToleranceSeconds,
@@ -124,16 +156,16 @@ export function useAudioInput() {
       },
       performance.now() / 1000
     );
-    setDetection(result.state, result.stateStartTime * 1000, result.audible);
+    setDetection(result.state, result.stateStartTime * 1000, result.audible, result.time * 1000);
   }, []);
 
   /** No input any more: start again from silence */
   const resetDetection = () => {
-    strategyRef.current.reset();
+    strategyRef.current?.reset();
     levelsRef.current = { host: 0, guest: 0 };
     const { setLevels, setDetection } = useSessionStore.getState();
     setLevels(0, 0);
-    setDetection('silence', 0, 'none');
+    setDetection('silence', 0, 'none', performance.now());
   };
 
   const getContext = async (): Promise<AudioContext> => {
@@ -166,15 +198,17 @@ export function useAudioInput() {
   /**
    * Joins an input to the recording bus, so the session recording hears it.
    * A person's own mic goes to their channel. A two-channel source is split, so host and guest
-   * keep their own channels. Nothing here changes what detection hears.
+   * keep their own channels. Mixed sound goes to both channels, so it is heard on both sides.
+   * Nothing here changes what detection hears.
    */
   const connectRecording = (
     source: AudioNode,
-    layout: Role | { hostChannel: number; guestChannel: number }
+    layout: Role | 'mixed' | { hostChannel: number; guestChannel: number }
   ): RecordLink => {
     const bus = recordBusRef.current!;
     if (typeof layout === 'string') {
-      source.connect(bus.merger, 0, layout === 'host' ? 0 : 1);
+      if (layout !== 'guest') source.connect(bus.merger, 0, 0);
+      if (layout !== 'host') source.connect(bus.merger, 0, 1);
       return {
         disconnect: () => {
           try {
@@ -205,6 +239,16 @@ export function useAudioInput() {
         }
       },
     };
+  };
+
+  /** Joins a source with both voices in it to detection, the voice sample being taken and the recording */
+  const connectMixed = (ctx: AudioContext, source: AudioNode) => {
+    const { settings } = useSessionStore.getState();
+    const input = connectMixedLevel(ctx, source, settings.micSensitivity, settings, (measurement, blockSeconds) => {
+      voiceSamples.add(measurement, blockSeconds);
+      publish(...measurement.levels, measurement.voice, measurement.seconds);
+    });
+    return { input, record: connectRecording(source, 'mixed') };
   };
 
   /** The stream the session recording records. Inputs that start or stop later join or leave it. */
@@ -244,12 +288,14 @@ export function useAudioInput() {
     if (!wasOpen) return;
 
     cancelNoiseMeasurement();
+    voiceSamples.cancel();
+    // With no microphone left, no more levels come, so the stop wait would never end the speech
+    if (SLOTS.every((s) => !micInputs.current[s])) return resetDetection();
     const levels = levelsRef.current;
-    if (slot === 'device') publish(0, 0);
-    else publish(slot === 'host' ? 0 : levels.host, slot === 'guest' ? 0 : levels.guest);
+    publish(slot === 'host' ? 0 : levels.host, slot === 'guest' ? 0 : levels.guest);
   };
 
-  /** The single two-channel device failed, so nothing is being tracked */
+  /** The single device failed, so nothing is being tracked */
   const failDevice = (error: string) => {
     stopMic('device', error);
     trackingRef.current = false;
@@ -278,36 +324,29 @@ export function useAudioInput() {
 
       const track = stream.getAudioTracks()[0];
       // The browser can silently give fewer channels than asked for
-      if (slot === 'device' && (track?.getSettings().channelCount ?? 1) < 2) {
+      if (inputMode === 'one-device' && (track?.getSettings().channelCount ?? 1) < 2) {
         stopStream();
         return fail(MONO_DEVICE_ERROR);
       }
 
       const source = ctx.createMediaStreamSource(stream);
       const sensitivity = useSessionStore.getState().settings.micSensitivity;
-      const input =
-        slot === 'device'
-          ? connectChannelLevels(
-              ctx,
-              source,
-              {
-                sensitivity,
-                hostChannel: swappedRef.current ? 1 : 0,
-                guestChannel: swappedRef.current ? 0 : 1,
-              },
-              publish
-            )
-          : connectMicLevel(ctx, source, sensitivity, (level) => {
-              const levels = levelsRef.current;
-              publish(slot === 'host' ? level : levels.host, slot === 'guest' ? level : levels.guest);
-            });
-
-      const record = connectRecording(
-        source,
-        slot === 'device'
-          ? { hostChannel: swappedRef.current ? 1 : 0, guestChannel: swappedRef.current ? 0 : 1 }
-          : slot
-      );
+      const connect = () => {
+        if (inputMode === 'mixed') return connectMixed(ctx, source);
+        if (slot === 'device') {
+          const channels = { hostChannel: swappedRef.current ? 1 : 0, guestChannel: swappedRef.current ? 0 : 1 };
+          return {
+            input: connectChannelLevels(ctx, source, { sensitivity, ...channels }, publish),
+            record: connectRecording(source, channels),
+          };
+        }
+        const input = connectMicLevel(ctx, source, sensitivity, (level) => {
+          const levels = levelsRef.current;
+          publish(slot === 'host' ? level : levels.host, slot === 'guest' ? level : levels.guest);
+        });
+        return { input, record: connectRecording(source, slot) };
+      };
+      const { input, record } = connect();
 
       // Device unplugged
       if (track) track.onended = () => fail('Mikrofon bağlantısı kesildi.');
@@ -346,6 +385,7 @@ export function useAudioInput() {
   /** Stops every input and goes back to silence */
   const stopAll = () => {
     cancelNoiseMeasurement();
+    voiceSamples.cancel();
     SLOTS.forEach((slot) => {
       closeMic(slot);
       setSlotStatus(slot, IDLE);
@@ -358,7 +398,7 @@ export function useAudioInput() {
     resetDetection();
   };
 
-  /** Plays the loaded file from the start, through the same processing as a live two-channel device. */
+  /** Plays the loaded file from the start, through the same processing as a live device. */
   const playFile = async () => {
     const buffer = fileBufferRef.current;
     if (!buffer) return;
@@ -369,9 +409,16 @@ export function useAudioInput() {
 
     const source = ctx.createBufferSource();
     source.buffer = buffer;
-    const sensitivity = useSessionStore.getState().settings.micSensitivity;
-    const input = connectChannelLevels(ctx, source, { sensitivity, hostChannel: 0, guestChannel: 1 }, publish);
-    const record = connectRecording(source, { hostChannel: 0, guestChannel: 1 });
+    const connect = () => {
+      if (inputMode === 'mixed') return connectMixed(ctx, source);
+      const sensitivity = useSessionStore.getState().settings.micSensitivity;
+      const channels = { hostChannel: 0, guestChannel: 1 };
+      return {
+        input: connectChannelLevels(ctx, source, { sensitivity, ...channels }, publish),
+        record: connectRecording(source, channels),
+      };
+    };
+    const { input, record } = connect();
     source.connect(ctx.destination); // audible, so the tester can follow
     source.onended = () => setFile((f) => ({ ...f, playing: false }));
     source.start();
@@ -396,7 +443,7 @@ export function useAudioInput() {
       return;
     }
     if (tokens.current.file !== token) return;
-    if (buffer.numberOfChannels < 2) {
+    if (inputMode !== 'mixed' && buffer.numberOfChannels < 2) {
       setFile((f) => ({ ...f, error: MONO_FILE_ERROR }));
       return;
     }
@@ -435,8 +482,8 @@ export function useAudioInput() {
     stopAll();
     trackingRef.current = true;
     setTracking(true);
-    if (inputMode === 'one-device') await openMic('device', device!.deviceId);
-    else await Promise.all([openMic('host', host!.deviceId), openMic('guest', guest!.deviceId)]);
+    if (inputMode === 'two-mics') await Promise.all([openMic('host', host!.deviceId), openMic('guest', guest!.deviceId)]);
+    else await openMic('device', device!.deviceId);
   };
 
   const selectMic = (slot: Slot, deviceId: string) => {
@@ -449,10 +496,52 @@ export function useAudioInput() {
     else setSlotStatus(slot, IDLE);
   };
 
-  const setInputMode = (mode: InputMode) => {
+  /** The kind of input decides the strategy, so choosing one also saves the strategy setting. */
+  const setInputMode = async (mode: InputMode) => {
+    if (savingInputModeRef.current) return; // one at a time, so the page and the file cannot end up different
+    const { settings, setSettings } = useSessionStore.getState();
+    const strategy = mode === 'mixed' ? 'voice' : 'channel';
+    let saved = settings;
+    if (settings.strategy !== strategy) {
+      savingInputModeRef.current = true;
+      try {
+        saved = await saveSettings({ strategy });
+      } catch (err) {
+        console.error('Could not save the input choice', err);
+        return setInputModeError(true);
+      } finally {
+        savingInputModeRef.current = false;
+      }
+    }
+    setInputModeError(false);
     stopAll();
-    setInputModeState(mode);
+    if (mode !== 'mixed') setInputModeState(mode);
+    setSettings(saved);
   };
+
+  // Another strategy listens to another kind of input, so whatever is running stops and the file is forgotten
+  React.useEffect(
+    () =>
+      useSessionStore.subscribe((now, before) => {
+        if (now.settings.strategy === before.settings.strategy) return;
+        stopAll();
+        fileBufferRef.current = null;
+        setFile(NO_FILE);
+        setInputModeError(false);
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
+
+  // ---------- Voice samples ----------
+  /** Takes a person's voice sample from the chosen device. Starts listening if needed. */
+  const recordSample = async (role: Role) => {
+    if (!micInputs.current.device) await startTracking();
+    // Not open: it failed (its status says why) or was stopped meanwhile
+    if (micInputs.current.device) voiceSamples.begin(role, 'mic', selectedRef.current.device!.label);
+  };
+
+  const takeSampleFromFile = (role: Role, picked: File) => voiceSamples.takeFromFile(role, picked, getContext);
 
   const swapChannels = () => {
     swappedRef.current = !swappedRef.current;
@@ -565,14 +654,15 @@ export function useAudioInput() {
   }, []);
 
   const micsReady =
-    inputMode === 'one-device'
-      ? status.device.state === 'active'
-      : status.host.state === 'active' && status.guest.state === 'active';
+    inputMode === 'two-mics'
+      ? status.host.state === 'active' && status.guest.state === 'active'
+      : status.device.state === 'active';
   const sameMic = !!selected.host && !!selected.guest && selected.host.deviceId === selected.guest.deviceId;
 
   return {
     inputMode,
     setInputMode,
+    inputModeError,
     microphones,
     selected,
     selectMic,
@@ -584,7 +674,7 @@ export function useAudioInput() {
     tracking,
     startTracking,
     stopTracking: stopAll,
-    canStart: inputMode === 'one-device' ? !!selected.device : !!selected.host && !!selected.guest && !sameMic,
+    canStart: inputMode === 'two-mics' ? !!selected.host && !!selected.guest && !sameMic : !!selected.device,
     isBusy: SLOTS.some((slot) => status[slot].state === 'starting'),
     sameMic: inputMode === 'two-mics' && sameMic,
     testMode,
@@ -597,6 +687,12 @@ export function useAudioInput() {
     noise,
     measureNoise,
     getRecordingStream,
-    canMeasureNoise: tracking && micsReady && noise.state !== 'measuring',
+    canMeasureNoise: tracking && micsReady && noise.state !== 'measuring' && !voiceSamples.progress,
+    samples: voiceSamples.samples,
+    sampleProgress: voiceSamples.progress,
+    sampleError: voiceSamples.error,
+    recordSample,
+    takeSampleFromFile,
+    cancelSample: voiceSamples.cancel,
   };
 }

@@ -1,8 +1,9 @@
 /**
  * POST /api/podcasts
  * Called when a session starts. Creates the podcast's own folder and its podcast.json.
- * Body: { title, questions: [{ text, suggestedAnswerDuration }], audio }
+ * Body: { title, questions: [{ text, suggestedAnswerDuration }], audio, mixed }
  * `audio` is false when the browser cannot record webm: the times are then saved without audio.
+ * `mixed` is true when both voices are on both recording channels.
  * Returns: { folder }
  */
 import path from 'path';
@@ -17,12 +18,18 @@ import {
 
 function isSetup(
   body: unknown
-): body is { title: string; questions: { text: string; suggestedAnswerDuration: number }[]; audio?: boolean } {
+): body is {
+  title: string;
+  questions: { text: string; suggestedAnswerDuration: number }[];
+  audio?: boolean;
+  mixed?: boolean;
+} {
   if (typeof body !== 'object' || body === null) return false;
-  const { title, questions, audio } = body as Record<string, unknown>;
+  const { title, questions, audio, mixed } = body as Record<string, unknown>;
   return (
     typeof title === 'string' &&
     (audio === undefined || typeof audio === 'boolean') &&
+    (mixed === undefined || typeof mixed === 'boolean') &&
     Array.isArray(questions) &&
     questions.length > 0 &&
     questions.every(
@@ -46,7 +53,7 @@ export async function POST(request: Request) {
     updatedAt: now,
     endedAt: null,
     audioFile: body.audio === false ? null : AUDIO_FILE,
-    audioChannels: { left: 'host', right: 'guest' },
+    audioChannels: body.mixed ? { left: 'both', right: 'both' } : { left: 'host', right: 'guest' },
     questions: body.questions.map((q) => ({
       text: q.text,
       suggestedAnswerDuration: q.suggestedAnswerDuration,

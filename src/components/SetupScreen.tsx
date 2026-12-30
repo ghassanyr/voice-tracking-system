@@ -5,6 +5,8 @@ import type { Question } from '@/session/types';
 
 interface SetupScreenProps {
   onStart: (title: string, questions: Question[]) => void;
+  /** Why the session cannot start yet, for something outside this form */
+  blocked?: string;
 }
 
 const inputCls =
@@ -50,7 +52,7 @@ function highestId(questions: Question[]): number {
  * Podcast setup: title, questions and a suggested answer duration per question.
  * Rendered in the browser only (see page.tsx), because it reads the draft on first render.
  */
-export default function SetupScreen({ onStart }: SetupScreenProps) {
+export default function SetupScreen({ onStart, blocked }: SetupScreenProps) {
   const [draft] = React.useState(readDraft);
   const [title, setTitle] = React.useState(draft.title);
   const [questions, setQuestions] = React.useState<Question[]>(draft.questions);
@@ -169,14 +171,6 @@ export default function SetupScreen({ onStart }: SetupScreenProps) {
         </button>
         <button
           type="button"
-          onClick={start}
-          disabled={!ready}
-          className="rounded-md border border-green-500 px-4 py-2 text-sm text-green-600 hover:bg-green-50 disabled:cursor-not-allowed disabled:opacity-50 dark:text-green-400 dark:hover:bg-green-950"
-        >
-          Oturumu başlat
-        </button>
-        <button
-          type="button"
           onClick={clearAll}
           disabled={title === '' && questions.length === 0}
           className="ml-auto rounded-md border border-red-400 px-4 py-2 text-sm text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50 dark:text-red-400 dark:hover:bg-red-950"
@@ -184,11 +178,25 @@ export default function SetupScreen({ onStart }: SetupScreenProps) {
           Temizle
         </button>
       </div>
-      {!ready && (
-        <p className="mt-2 text-sm text-zinc-500 dark:text-zinc-400">
-          Başlamak için başlık, en az bir soru ve her soru için metin ile süre (en az 1 dk) gerekli.
-        </p>
-      )}
+
+      {/* Always in view: the host presses it while already talking to the guest */}
+      <div className="fixed inset-x-0 bottom-0 z-10 flex flex-col items-center gap-2 border-t border-zinc-200 bg-white px-4 py-3 text-center dark:border-zinc-700 dark:bg-zinc-900">
+        <button
+          type="button"
+          onClick={start}
+          disabled={!ready || !!blocked}
+          className="w-full max-w-md rounded-2xl bg-green-600 px-8 py-4 text-3xl font-bold text-white hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-green-600"
+        >
+          Oturumu başlat
+        </button>
+        {!ready ? (
+          <p className="text-sm text-zinc-500 dark:text-zinc-400">
+            Başlamak için başlık, en az bir soru ve her soru için metin ile süre (en az 1 dk) gerekli.
+          </p>
+        ) : (
+          blocked && <p className="text-sm text-amber-600 dark:text-amber-400">{blocked}</p>
+        )}
+      </div>
     </section>
   );
 }
