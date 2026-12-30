@@ -2,12 +2,14 @@
 
 import React from 'react';
 import dynamic from 'next/dynamic';
+import { STRATEGY_FOR_LAYOUT } from '@/audio/setup-check';
 import { useAudioInput, type Role, type Slot, type TestMode } from '@/audio/use-audio-input';
 import type { Question } from '@/session/types';
 import { useSessionStore } from '@/session/store';
 import SessionScreen, { type TestSpeaker } from '@/components/SessionScreen';
 import FileTestControls from '@/components/FileTestControls';
 import SettingsButton from '@/components/SettingsButton';
+import SetupCheck, { STRATEGY_LABEL, describeSetup } from '@/components/SetupCheck';
 import SpeakerBoxes from '@/components/SpeakerBoxes';
 import VoiceSamples from '@/components/VoiceSamples';
 import { PodcastRecorder, type RecordingStatus } from '@/recording/podcast-recorder';
@@ -40,8 +42,8 @@ export default function Home() {
 
   // Session: setup screen first, then the session screen
   const [view, setView] = React.useState<'setup' | 'session'>('setup');
-  /** The voice sample page covers the setup page, which stays as it is underneath */
-  const [samplesOpen, setSamplesOpen] = React.useState(false);
+  /** A page that covers the setup page, which stays as it is underneath */
+  const [openPage, setOpenPage] = React.useState<'samples' | 'check' | null>(null);
   const [podcast, setPodcast] = React.useState<{ title: string; questions: Question[] } | null>(null);
 
   // Session recording: audio and guest times go into the podcast's folder
@@ -62,6 +64,10 @@ export default function Home() {
 
   // Mixed sound can only be told apart with a voice sample of both people
   const samplesMissing = mixed && (!input.samples.host || !input.samples.guest || !!input.sampleProgress);
+
+  const strategy = useSessionStore((s) => s.settings.strategy);
+  const checkResult = input.check.result;
+  const fittingStrategy = checkResult && STRATEGY_FOR_LAYOUT[checkResult.layout];
 
   // ---------- UI helpers ----------
   const renderMicSelect = (slot: Slot) => {
@@ -160,7 +166,7 @@ export default function Home() {
       (Object.keys(SESSION_TEST_MODES) as TestSpeaker[]).find((s) => SESSION_TEST_MODES[s] === testMode) ?? null;
     return (
       <>
-        <SettingsButton inSession />
+        <SettingsButton listening={listening} inSession />
         <SessionScreen
           title={podcast.title}
           questions={podcast.questions}
@@ -177,7 +183,8 @@ export default function Home() {
     );
   }
 
-  const showSamples = mixed && samplesOpen;
+  const showSamples = mixed && openPage === 'samples';
+  const showCheck = input.inputMode !== 'two-mics' && openPage === 'check';
   return (
     <>
       {showSamples && (
@@ -191,7 +198,7 @@ export default function Home() {
           onCancel={input.cancelSample}
           onClose={() => {
             input.cancelSample();
-            setSamplesOpen(false);
+            setOpenPage(null);
           }}
         >
           {micTools}
@@ -200,10 +207,32 @@ export default function Home() {
           {noiseControls}
         </VoiceSamples>
       )}
+      {showCheck && (
+        <SetupCheck
+          check={input.check}
+          fileName={input.checkFileName}
+          canStart={(input.canStart || !!input.checkFileName) && !input.isBusy && input.noise.state !== 'measuring'}
+          onStart={input.startCheck}
+          onGuest={input.checkGuest}
+          onCancel={input.cancelCheck}
+          onPickFile={input.pickCheckFile}
+          saveFailed={input.inputModeError}
+          onSamples={() => setOpenPage('samples')}
+          onClose={() => {
+            input.cancelCheck();
+            setOpenPage(null);
+          }}
+        >
+          {micTools}
+          {renderMicSelect('device')}
+          {listenButton}
+          {noiseControls}
+        </SetupCheck>
+      )}
       <main
-        className={`flex-1 flex-col items-center gap-6 p-8 pb-40 text-zinc-700 dark:text-zinc-300 ${showSamples ? 'hidden' : 'flex'}`}
+        className={`flex-1 flex-col items-center gap-6 p-8 pb-40 text-zinc-700 dark:text-zinc-300 ${showSamples || showCheck ? 'hidden' : 'flex'}`}
       >
-        <SettingsButton />
+        <SettingsButton listening={listening} />
         <header className="text-center">
           <h1 className="text-4xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">Voice Tracking System</h1>
           <p className="mt-1 text-lg text-zinc-600 dark:text-zinc-400">Podcast konukları için süre takibi</p>
@@ -258,8 +287,21 @@ export default function Home() {
                   <button type="button" onClick={input.swapChannels} className={smallBtnCls}>Kanalları değiştir</button>
                 </div>
               )}
+              <div className="flex flex-wrap items-center gap-2 text-sm">
+                <span>Seslerin nasıl geldiğinden emin değilseniz:</span>
+                <button type="button" onClick={() => setOpenPage('check')} className={smallBtnCls}>Kurulum kontrolü</button>
+              </div>
             </div>
           )}
+          <div className="flex flex-col gap-1 text-sm">
+            <p>Algılama yöntemi: <strong>{STRATEGY_LABEL[strategy]}</strong></p>
+            {checkResult && input.inputMode !== 'two-mics' && (
+              <p>
+                Son kontrol{input.checkFileName && ` (${input.checkFileName})`}: {describeSetup(checkResult)}
+                {fittingStrategy && fittingStrategy !== strategy && ` Uygun yöntem: ${STRATEGY_LABEL[fittingStrategy]}.`}
+              </p>
+            )}
+          </div>
           {input.sameMic && (
             <div className="text-sm text-amber-600 dark:text-amber-400">Sunucu ve konuk için farklı mikrofon seçin.</div>
           )}
@@ -285,7 +327,7 @@ export default function Home() {
             <div className="flex flex-wrap items-center gap-4 text-sm">
               <span>Sunucu: {input.samples.host ? 'hazır' : 'örnek yok'}</span>
               <span>Konuk: {input.samples.guest ? 'hazır' : 'örnek yok'}</span>
-              <button type="button" onClick={() => setSamplesOpen(true)} className={smallBtnCls}>Ses örneklerini al</button>
+              <button type="button" onClick={() => setOpenPage('samples')} className={smallBtnCls}>Ses örneklerini al</button>
             </div>
           </section>
         )}

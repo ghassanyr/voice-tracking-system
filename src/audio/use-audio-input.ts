@@ -9,11 +9,14 @@ import {
   connectChannelLevels,
   connectMicLevel,
   connectMixedLevel,
+  connectSideLevels,
   loadLevelWorklets,
   type ChannelLevelInput,
   type LevelInput,
 } from '@/audio/level-input';
+import { STRATEGY_FOR_LAYOUT, type SetupResult } from '@/audio/setup-check';
 import { type TestSignal, getTestSignalLevels } from '@/audio/test-audio-engine';
+import { useSetupCheck } from '@/audio/use-setup-check';
 import { useVoiceSamples } from '@/audio/use-voice-samples';
 import { useSessionStore } from '@/session/store';
 import { saveSettings } from '@/settings/save-settings';
@@ -57,6 +60,8 @@ const NO_PROCESSING = { echoCancellation: false, autoGainControl: false, noiseSu
 
 /** Joins an input to the recording: see connectRecording */
 type RecordLink = { disconnect: () => void; setChannels?: (hostChannel: number, guestChannel: number) => void };
+/** The setup check is never part of a recording */
+const NO_RECORD: RecordLink = { disconnect: () => {} };
 /** Everything the session recording hears: host on the left channel, guest on the right, or both mixed */
 type RecordBus = {
   ctx: AudioContext;
@@ -73,6 +78,7 @@ function rootMeanSquare(values: number[]): number {
 
 export function useAudioInput() {
   const voiceSamples = useVoiceSamples();
+  const setupCheck = useSetupCheck();
   const host = voiceSamples.samples.host?.profile;
   const guest = voiceSamples.samples.guest?.profile;
 
@@ -117,6 +123,8 @@ export function useAudioInput() {
   const [testMode, setTestModeState] = React.useState<TestMode>('none');
   const [file, setFile] = React.useState<FileState>(NO_FILE);
   const [noise, setNoise] = React.useState<NoiseState>({ state: 'idle' });
+  /** A test file the setup check listens to instead of the chosen device */
+  const [checkFile, setCheckFile] = React.useState<{ name: string; buffer: AudioBuffer } | null>(null);
 
   // Refs, so audio callbacks never read stale state
   const ctxRef = React.useRef<AudioContext | null>(null);
@@ -251,6 +259,18 @@ export function useAudioInput() {
     return { input, record: connectRecording(source, 'mixed') };
   };
 
+  /** Joins a source to the setup check only. Detection does not hear it. */
+  const connectCheck = (ctx: AudioContext, source: AudioNode) => {
+    const { micSensitivity } = useSessionStore.getState().settings;
+    const input = connectSideLevels(ctx, source, micSensitivity, (sides, blockSeconds) => {
+      const result = setupCheck.add(sides, blockSeconds);
+      if (!result) return;
+      stopAll();
+      applyCheck(result);
+    });
+    return { input, record: NO_RECORD };
+  };
+
   /** The stream the session recording records. Inputs that start or stop later join or leave it. */
   const getRecordingStream = async (): Promise<MediaStream> => {
     await getContext();
@@ -298,11 +318,13 @@ export function useAudioInput() {
   /** The single device failed, so nothing is being tracked */
   const failDevice = (error: string) => {
     stopMic('device', error);
+    setupCheck.cancel();
     trackingRef.current = false;
     setTracking(false);
   };
 
-  const openMic = async (slot: Slot, deviceId: string) => {
+  /** @param forCheck Open it for the setup check instead of for detection */
+  const openMic = async (slot: Slot, deviceId: string, forCheck = false) => {
     stopMic(slot);
     const token = tokens.current[slot];
     setSlotStatus(slot, { state: 'starting' });
@@ -324,7 +346,13 @@ export function useAudioInput() {
 
       const track = stream.getAudioTracks()[0];
       // The browser can silently give fewer channels than asked for
-      if (inputMode === 'one-device' && (track?.getSettings().channelCount ?? 1) < 2) {
+      const channelCount = track?.getSettings().channelCount;
+      if (forCheck && channelCount === 1) {
+        stopStream();
+        setSlotStatus(slot, IDLE);
+        return finishOneChannelCheck();
+      }
+      if (!forCheck && inputMode === 'one-device' && (channelCount ?? 1) < 2) {
         stopStream();
         return fail(MONO_DEVICE_ERROR);
       }
@@ -332,6 +360,7 @@ export function useAudioInput() {
       const source = ctx.createMediaStreamSource(stream);
       const sensitivity = useSessionStore.getState().settings.micSensitivity;
       const connect = () => {
+        if (forCheck) return connectCheck(ctx, source);
         if (inputMode === 'mixed') return connectMixed(ctx, source);
         if (slot === 'device') {
           const channels = { hostChannel: swappedRef.current ? 1 : 0, guestChannel: swappedRef.current ? 0 : 1 };
@@ -353,6 +382,7 @@ export function useAudioInput() {
 
       micInputs.current[slot] = { stream, input, record };
       setSlotStatus(slot, { state: 'active' });
+      if (forCheck) setupCheck.listenTo('host');
       enumerateDevices(); // labels are available now
     } catch (err) {
       if (tokens.current[slot] !== token) return;
@@ -386,6 +416,7 @@ export function useAudioInput() {
   const stopAll = () => {
     cancelNoiseMeasurement();
     voiceSamples.cancel();
+    setupCheck.cancel();
     SLOTS.forEach((slot) => {
       closeMic(slot);
       setSlotStatus(slot, IDLE);
@@ -490,10 +521,15 @@ export function useAudioInput() {
     const mic = deviceId ? microphones.find((m) => m.deviceId === deviceId) ?? null : null;
     selectedRef.current = { ...selectedRef.current, [slot]: mic };
     setSelected(selectedRef.current);
+    if (slot === 'device') {
+      // The check was about the other device, and so were the sides it set
+      if (setupCheck.check.result?.layout === 'separate' && !checkFile) setSides(false);
+      setupCheck.reset();
+    }
 
-    if (!mic) stopMic(slot); // only this one stops
-    else if (trackingRef.current) openMic(slot, mic.deviceId); // only this one restarts
-    else setSlotStatus(slot, IDLE);
+    // Only this one restarts or stops. While not tracking, it can be open for the setup check.
+    if (mic && trackingRef.current) openMic(slot, mic.deviceId);
+    else stopMic(slot);
   };
 
   /** The kind of input decides the strategy, so choosing one also saves the strategy setting. */
@@ -543,13 +579,75 @@ export function useAudioInput() {
 
   const takeSampleFromFile = (role: Role, picked: File) => voiceSamples.takeFromFile(role, picked, getContext);
 
-  const swapChannels = () => {
-    swappedRef.current = !swappedRef.current;
-    setSwapped(swappedRef.current);
+  // ---------- Setup check ----------
+  /** Uses the answer: chooses the input, and with it the strategy. An unclear answer leaves the choice to the user. */
+  const applyCheck = (result: SetupResult) => {
+    const strategy = STRATEGY_FOR_LAYOUT[result.layout];
+    if (!strategy) return;
+    // Only for a device: in a test file the host is always on the left
+    if (result.layout === 'separate' && !checkFile) setSides(result.swapped);
+    setInputMode(strategy === 'voice' ? 'mixed' : 'one-device');
+  };
+
+  /** One channel can only carry both voices mixed, so nobody has to talk */
+  const finishOneChannelCheck = () => {
+    const result = setupCheck.finish(1);
+    if (result) applyCheck(result);
+  };
+
+  /** Opens the chosen device, or plays the test file, and listens to the host. The guest's turn is started by hand. */
+  const startCheck = async () => {
+    stopAll();
+    setInputModeError(false);
+    setupCheck.start();
+    if (!checkFile) return openMic('device', selectedRef.current.device!.deviceId, true);
+    if (checkFile.buffer.numberOfChannels === 1) return finishOneChannelCheck();
+
+    const token = tokens.current.file;
+    const ctx = await getContext();
+    if (tokens.current.file !== token) return;
+    const source = ctx.createBufferSource();
+    source.buffer = checkFile.buffer;
+    fileRef.current = { source, ...connectCheck(ctx, source) };
+    source.connect(ctx.destination); // audible, so the tester hears when the guest talks
+    source.onended = () => {
+      stopAll();
+      setupCheck.reset('Dosya bitti, yeterli konuşma duyulmadı.');
+    };
+    source.start();
+    setupCheck.listenTo('host');
+  };
+
+  const cancelCheck = () => {
+    if (setupCheck.isRunning()) stopAll();
+  };
+
+  /** Chooses a test file for the setup check, or the device again with null */
+  const pickCheckFile = async (picked: File | null) => {
+    cancelCheck();
+    closeFile(); // also drops a file that is still being read
+    setupCheck.reset();
+    setCheckFile(null);
+    if (!picked) return;
+    const token = tokens.current.file;
+    try {
+      const ctx = await getContext();
+      const buffer = await ctx.decodeAudioData(await picked.arrayBuffer());
+      if (tokens.current.file === token) setCheckFile({ name: picked.name, buffer });
+    } catch (err) {
+      console.error('Could not read the audio file', err);
+      if (tokens.current.file === token) setupCheck.reset('Ses dosyası okunamadı.');
+    }
+  };
+
+  /** @param hostOnRight Whether the host is on the right channel of the device */
+  const setSides = (hostOnRight: boolean) => {
+    swappedRef.current = hostOnRight;
+    setSwapped(hostOnRight);
     const open = micInputs.current.device;
-    if (open) {
-      (open.input as ChannelLevelInput).setChannels(swappedRef.current ? 1 : 0, swappedRef.current ? 0 : 1);
-      open.record.setChannels?.(swappedRef.current ? 1 : 0, swappedRef.current ? 0 : 1);
+    if (open && inputMode === 'one-device') {
+      (open.input as ChannelLevelInput).setChannels(hostOnRight ? 1 : 0, hostOnRight ? 0 : 1);
+      open.record.setChannels?.(hostOnRight ? 1 : 0, hostOnRight ? 0 : 1);
     }
   };
 
@@ -668,7 +766,7 @@ export function useAudioInput() {
     selectMic,
     status,
     swapped,
-    swapChannels,
+    swapChannels: () => setSides(!swappedRef.current),
     enumerateDevices,
     detectMicrophones,
     tracking,
@@ -694,5 +792,11 @@ export function useAudioInput() {
     recordSample,
     takeSampleFromFile,
     cancelSample: voiceSamples.cancel,
+    check: setupCheck.check,
+    checkFileName: checkFile?.name ?? null,
+    startCheck,
+    checkGuest: () => setupCheck.listenTo('guest'),
+    cancelCheck,
+    pickCheckFile,
   };
 }

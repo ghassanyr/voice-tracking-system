@@ -13,6 +13,10 @@ export interface AppSettings extends DetectionSettings {
   autoAdvance: 'on' | 'off';
   /** How long the host must talk for that, in seconds. Never shorter than the start wait. */
   autoAdvanceSeconds: number;
+  /** Seconds of speech the setup check needs from each person */
+  setupCheckSeconds: number;
+  /** The setup check calls the two sides separate when each person is this many times louder on their own side */
+  setupCheckRatio: number;
   /** How long the room-noise measurement listens, in seconds */
   noiseMeasureSeconds: number;
   /** The noise floor is set to the measured room noise times this */
@@ -40,6 +44,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   yellowRemainingSeconds: 30,
   autoAdvance: 'off',
   autoAdvanceSeconds: 3,
+  setupCheckSeconds: 3,
+  setupCheckRatio: 2,
   noiseMeasureSeconds: 3,
   noiseFloorMultiplier: 3,
 };
