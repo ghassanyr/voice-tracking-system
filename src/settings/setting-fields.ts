@@ -134,7 +134,7 @@ export const SETTING_FIELDS: SettingField[] = [
     step: 0.1,
   },
   {
-    section: 'Ses tabanlı yöntem',
+    section: 'Algılama',
     kind: 'number',
     key: 'setupCheckSeconds',
     label: 'Kurulum kontrolü süresi (saniye)',
@@ -154,7 +154,7 @@ export const SETTING_FIELDS: SettingField[] = [
     step: 0.1,
   },
   {
-    section: 'Algılama',
+    section: 'Ses tabanlı yöntem',
     kind: 'number',
     key: 'voiceSampleSeconds',
     label: 'Ses örneği süresi (saniye)',
