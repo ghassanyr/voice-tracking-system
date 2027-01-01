@@ -4,7 +4,7 @@ A local web app that keeps podcast guests on time. A host and one guest each wea
 
 ## Status
 
-In development. Steps 1 to 5 of the project steps are built: audio input and test mode, channel-based detection with the tolerances, the stopwatch and session screen, the recording with the podcast folders and the settings page, and the voice strategy with its voice samples. Auto-advance is built as an optional setting. Not built yet: the guided setup check that picks the strategy. The real microphone set has not been tested. The voice strategy has had one short test with a single microphone.
+In development. Steps 1 to 6 of the project steps are implemented: audio input and test mode, channel-based detection with tolerances, the stopwatch and session screen, recording and podcast storage, the settings page, voice-based detection with voice samples, and the guided setup check with automatic strategy selection. Auto-advance is available as an optional setting. Validation with the real microphone hardware remains pending. The voice strategy has had one short test with a single microphone.
 
 ## Getting started
 
@@ -27,6 +27,11 @@ pnpm build
 pnpm dev
 ```
 
+To check the code with ESLint:
+```bash
+pnpm lint
+```
+
 ### Run locally with pm2
 
 The app is served on port 2000.
@@ -42,7 +47,7 @@ pm2 stop voice-tracking-system
 pm2 delete voice-tracking-system
 ```
 
-## Features (planned for v1)
+## Features
 
 - A stopwatch that runs only while the guest speaks, shown next to the target time for the current question.
 - Color feedback: green, then yellow when time is running out, then red when over the target.
@@ -112,6 +117,17 @@ A guided setup check detects the audio setup and picks the strategy:
 - Two distinct channels: channel strategy.
 - Two identical channels: voice strategy.
 - One mono channel: voice strategy.
+- One silent channel (probably a microphone that is off): no strategy is chosen. Check the microphones and run it again, or choose the input by hand.
+- Unclear: no strategy is chosen. Talk in turn and run it again, or choose the input by hand.
+
+How the check works:
+
+- It is started with the "Kurulum kontrolü" button on the setup page. The button appears only for a single device ("Tek cihaz, iki kanal" or "Tek cihaz, tek kanal"), not for "İki mikrofon".
+- The host talks for `setupCheckSeconds` (3 seconds by default) while the guest is quiet. Then the host stops, and the guest talks for the same time. Only speech counts, so pauses do not use up the time.
+- Two channels count as separate when each person is `setupCheckRatio` times (2 by default) louder on their own side.
+- A device with one channel is answered at once, without anyone talking.
+- If the host is on the right channel of a device, the channels are swapped automatically.
+- When the voice strategy is chosen, the result leads to the voice samples page. The result is also shown on the setup page, next to the strategy in use.
 
 The strategy can be overridden manually in settings. It cannot be changed during a session. On the setup page, "Tek cihaz, tek kanal" selects the voice strategy and the other two inputs select the channel strategy.
 
@@ -159,7 +175,7 @@ Installed:
 
 ## Data and storage
 
-- **settings.json:** all settings. The settings page (gear icon) is built from `src/settings/setting-fields.ts`, and the server only accepts the values listed there. Includes the tolerances, `yellowRemainingSeconds`, `bleedRatio`, `maxSpeechGapSeconds`, mic sensitivity, the room-noise floor and how it is measured (`noiseMeasureSeconds`, `noiseFloorMultiplier`) and the strategy choice. Also includes `autoAdvance` and `autoAdvanceSeconds`, and `voiceSampleSeconds` and `voiceWindowSeconds` for the voice strategy. The voice strategy's tuning values are there as well (`voiceMinSpeechSeconds`, `voicePitchDifference`, `voicePitchClarity`, `voicePitchMinHz`, `voicePitchMaxHz`, `voiceMinSampleSeconds`, `voiceMinPitchSeconds`, `voiceMinPitchSpread`), in the "Ses tabanlı yöntem" section of the settings page. More settings will be added later, so the structure must make adding one easy. Missing keys fall back to the defaults in `src/settings/settings.ts`, and the file is created from those defaults on first run.
+- **settings.json:** all settings. The settings page (gear icon) is built from `src/settings/setting-fields.ts`, and the server only accepts the values listed there. Includes the tolerances, `yellowRemainingSeconds`, `bleedRatio`, `maxSpeechGapSeconds`, mic sensitivity, the room-noise floor and how it is measured (`noiseMeasureSeconds`, `noiseFloorMultiplier`), the strategy choice and the setup check (`setupCheckSeconds`, `setupCheckRatio`). Also includes `autoAdvance` and `autoAdvanceSeconds`, and `voiceSampleSeconds` and `voiceWindowSeconds` for the voice strategy. The voice strategy's tuning values are there as well (`voiceMinSpeechSeconds`, `voicePitchDifference`, `voicePitchClarity`, `voicePitchMinHz`, `voicePitchMaxHz`, `voiceMinSampleSeconds`, `voiceMinPitchSeconds`, `voiceMinPitchSpread`), in the "Ses tabanlı yöntem" section of the settings page. The settings page also shows a live level bar for the host and the guest while an input is listening. More settings will be added later, so the structure must make adding one easy. Missing keys fall back to the defaults in `src/settings/settings.ts`, and the file is created from those defaults on first run.
 - **Setup draft:** the setup screen keeps the title and questions in the browser's localStorage, so a reload does not lose them. "Temizle" clears it. This is only a convenience in that browser; the podcast folder is the real record.
 - **podcasts/<sanitized title>/:** one folder per podcast, created when the session starts, containing one JSON file and the audio file.
   - `podcast.json` holds the setup (title, questions, target times), the actual guest time per question (`guestSeconds`) and `endedAt`, the time the closing screen opened. It is saved on every question change and when the closing screen opens. A save that fails is tried again every 2 seconds until it succeeds, and the session screen shows a warning meanwhile. The file is written through a temporary file so it is never left half written.
@@ -173,7 +189,7 @@ Installed:
 
 ## Test mode
 
-A recorded two-channel audio file (left is the host, right is the guest) can stand in for the real microphones. It goes through the same processing as a live two-channel device. The session screen also has buttons that simulate the host, the guest or silence. Only one input runs at a time. With the voice strategy, a one-channel file works as well, and the voice samples can also be taken from files.
+A recorded two-channel audio file (left is the host, right is the guest) can stand in for the real microphones. It goes through the same processing as a live two-channel device. The session screen also has buttons that simulate the host, the guest or silence. Only one input runs at a time. With the voice strategy, a one-channel file works as well, and the voice samples can also be taken from files. The setup check can also listen to a test file instead of a device. In a test file the host must be on the left channel: the check says so if it is not, and does not swap the channels.
 
 A single microphone, such as the laptop's, can be used with the voice strategy ("Tek cihaz, tek kanal").
 
@@ -200,6 +216,6 @@ These are not part of v1.
 
 ## Working with AI agents
 
-Agents working on this project should read [AGENTS.md] first.# voice-tracking-system
+Agents working on this project should read [AGENTS.md](AGENTS.md) first.
 
 
