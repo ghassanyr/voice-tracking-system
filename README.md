@@ -27,6 +27,11 @@ pnpm build
 pnpm dev
 ```
 
+To check the code with ESLint:
+```bash
+pnpm lint
+```
+
 ### Run locally with pm2
 
 The app is served on port 2000.

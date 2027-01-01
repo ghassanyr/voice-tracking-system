@@ -1,14 +1,6 @@
 /**
- * Test Audio Engine for deterministic channel-based testing
- * 
- * Generates controlled test signals without requiring a physical microphone.
- * Supports:
- * - Silence (no audio)
- * - Host-only signal on channel 0
- * - Guest-only signal on channel 1
- * - Overlapping speech (both channels active)
- * - Short noises/acknowledgments
- * - Configurable amplitude and duration
+ * Test signals: made-up host and guest levels that stand in for real microphones.
+ * The test buttons use them, see TEST_SIGNALS in use-audio-input.ts.
  */
 
 export interface TestSignal {
@@ -39,4 +31,3 @@ export function getTestSignalLevels(timeSeconds: number, signals: TestSignal[]):
 
   return [hostLevel, guestLevel];
 }
-
